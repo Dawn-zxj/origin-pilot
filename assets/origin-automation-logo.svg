@@ -16,6 +16,12 @@
       <stop stop-color="#1978FF" stop-opacity=".68"/>
       <stop offset="1" stop-color="#42BDFF" stop-opacity=".14"/>
     </linearGradient>
+    <radialGradient id="shadow" gradientUnits="userSpaceOnUse" cx="256" cy="261" r="199">
+      <stop offset="0.8" stop-color="#40273B" stop-opacity="0"/>
+      <stop offset="0.900" stop-color="#40273B" stop-opacity="0.065"/>
+      <stop offset="0.960" stop-color="#40273B" stop-opacity="0.187"/>
+      <stop offset="1" stop-color="#40273B" stop-opacity="0.34"/>
+    </radialGradient>
     <clipPath id="rim">
       <circle cx="256" cy="256" r="232"/>
     </clipPath>
@@ -40,6 +46,7 @@
     <path stroke="#BCD6F6" stroke-width="5"
           d="M96 0V512 M176 0V512 M256 0V512 M336 0V512 M416 0V512
              M0 96H512 M0 176H512 M0 256H512 M0 416H512"/>
+    <circle cx="256" cy="256" r="197" fill="url(#shadow)"/>
     <use xlink:href="#peaks" fill="url(#area)"/>
     <path stroke="#6893D2" stroke-width="8" d="M0 336H512 M176 336v15 M256 336v15 M336 336v15"/>
   </g>
