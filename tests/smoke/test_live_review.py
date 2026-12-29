@@ -90,16 +90,12 @@ def test_readable_import_and_analysis_chain(tmp_path):
             )
 
         layout = checked(origin._submit(inspect))
-        assert (
-            layout["show"] and layout["width"] >= 28 and layout["label"] == "Slope"
-        ), layout
+        assert layout["show"] and layout["width"] >= 28 and layout["label"] == "Slope", layout
         rows = checked(origin.read_worksheet(ref, data_format="variant"))["values"]
         assert rows[0][1] == pytest.approx(1.2345678912e-13, abs=1e-25)
         assert rows[0][4] is None and rows[1][4] is not None and rows[5][4] is None
         checked(
-            origin.configure_graph(
-                graph_name="Curves", options={"style": {"auto_layout": True}}
-            )
+            origin.configure_graph(graph_name="Curves", options={"style": {"auto_layout": True}})
         )
         link = checked(
             origin.import_data(
@@ -110,6 +106,24 @@ def test_readable_import_and_analysis_chain(tmp_path):
             )
         )
         assert link["layout"]["page_visible"] and link["layout"]["widths"][1] >= 28
+        for kind, roles in (
+            ("box", dict(y=["B", "D"])),
+            ("violin", dict(y=["B", "D"])),
+            ("histogram", dict(y="A")),
+            ("errorbar", dict(x="A", y="B", y_error="D")),
+        ):
+            graph = checked(
+                origin.create_graph(
+                    graph_type=kind, roles={"worksheet": ref, **roles}, allow_unverified=True
+                )
+            )
+            checked(
+                origin.export_graph(
+                    graph_name=graph["graph_name"],
+                    output_path=str(tmp_path / (kind + ".png")),
+                    export_format="png",
+                )
+            )
         checked(origin.write_worksheet(ref, [[12.0]], row=0, column=0))
         assert checked(origin.read_worksheet(ref))["values"][0][0] == 12
     finally:

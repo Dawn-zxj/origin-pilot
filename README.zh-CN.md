@@ -170,7 +170,8 @@ runtime，不修改系统 Python。
 
 - 在 FigureSpec 的 Python 拟合、平滑、求导、归一化或寻峰步骤中设置 `output_column="Smoothed"`，后续步骤的 Y 列或图形的 `roles.y` 即可引用这个名字。新列保留原始行位置，存放静态结果。源文件变化后需要重新生成计划。
 - 已有图层共享 X 且行范围一致时，设置 `style.auto_layout=true` 可重新计算坐标范围和图例位置，默认保留原范围。有序序列可选 `sequential_viridis`，以零为中心排列的正负偏压可选 `diverging_bias`。
-- 通过 `origin_create_graph` 画分布图时，指定工作表并设置 `allow_unverified=true`。直方图 `histogram` 的 `y` 填单列，箱形图 `box` 和小提琴图 `violin` 填列名列表，每组数据单独占一列。请核对本机模板和导出效果。
+- 通过 `origin_create_graph` 画分布图时，指定工作表并设置 `allow_unverified=true`。直方图 `histogram` 的 `y` 填单列，箱形图 `box` 和小提琴图 `violin` 填列名列表，每组数据单独占一列。对称 Y 误差棒图用 `errorbar`，在 `roles` 里指定 `worksheet`、`x`、`y` 和 `y_error`。请核对本机模板和导出效果。
+- `origin_capabilities` 的 `verified_on` 标明已测试的版本。该目录不会现场试跑，其他版本在实测前标为未验证。
 
 <!-- section:scope-limits -->
 ## 已验证范围与限制

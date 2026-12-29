@@ -16,7 +16,7 @@ from ..graphs.layout import GraphLayoutError, build_layout_plan
 from ..graphs.preview import inspect_png
 from ..graphs.style import GraphStyle
 from .graph_style import apply_style, prepare_style
-from ..graphs.templates import GraphTemplateError, apply_template_plan
+from ..graphs.templates import GraphTemplateError, apply_template_plan, installed_template
 from ..native.common import NativeValidationError, RangeRef, labtalk_range
 from ..native.formulas import column_letters
 from ..objects.validation import ObjectPlanError
@@ -45,6 +45,7 @@ from .graph_data import (
     _categorical_style_commands,
     _data_plot_label_commands,
     _execute_graph_commands,
+    _origin_data_reference,
     _verify_categorical_legend,
 )
 from .graph_layout import execute_layout
@@ -97,6 +98,10 @@ class GraphOperations(OriginRuntime):
             catalog_entry = validate_graph_request(graph_type, roles)
         except GraphCatalogError as exc:
             return ResultEnvelope.fail(exc.code, str(exc))
+        if graph_type in {"box", "violin", "histogram", "errorbar"} and not roles.get("worksheet"):
+            return ResultEnvelope.fail(
+                "GRAPH_WORKSHEET_REQUIRED", "This graph requires a worksheet"
+            )
         if catalog_entry["status"] == "verified":
             if not roles.get("worksheet"):
                 return ResultEnvelope.fail(
@@ -128,7 +133,12 @@ class GraphOperations(OriginRuntime):
         if guard:
             return guard
         try:
-            serialized_roles = {key: RangeRef(str(value)).value for key, value in roles.items()}
+            serialized_roles = {
+                key: [RangeRef(str(v)).value for v in value]
+                if isinstance(value, (list, tuple))
+                else RangeRef(str(value)).value
+                for key, value in roles.items()
+            }
         except NativeValidationError as exc:
             return ResultEnvelope.fail(exc.code, str(exc))
         plot_id = catalog_entry["plot_id"]
@@ -139,8 +149,9 @@ class GraphOperations(OriginRuntime):
                 data={"catalog": catalog_entry},
             )
 
-        def execute() -> ResultEnvelope:
+        def execute(retry_error: bool = True) -> ResultEnvelope:
             app = self._require_app()
+            pairs: list[str] = []
             if catalog_entry["input_kind"] == "matrix":
                 command = f"plotm im:={serialized_roles['z']}"
             else:
@@ -148,22 +159,60 @@ class GraphOperations(OriginRuntime):
                 if worksheet := serialized_roles.get("worksheet"):
                     ref = worksheet_reference(worksheet)
                     sheet = _resolve_worksheet(app, ref)
-                    columns = [column_letters(_column_index(sheet, roles[key])) for key in keys]
-                    source = labtalk_range(f"{ref}!({','.join(columns)})")
+                    if graph_type in {"box", "violin", "histogram", "errorbar"}:
+                        # Some Origin releases silently skip plotxy when a graph is active.
+                        sheet.Parent.Show = 1
+                        if not app.Execute(
+                            f"win -a {sheet.Parent.Name};page.active={int(sheet.Index) + 1};"
+                        ):
+                            return ResultEnvelope.fail(
+                                "GRAPH_SOURCE_INACTIVE", "Cannot activate source"
+                            )
+                    if graph_type == "errorbar":
+                        # An explicit graph template can turn the third column into a second Y.
+                        source = (
+                            "("
+                            + ",".join(str(_column_index(sheet, roles[k]) + 1) for k in keys)
+                            + ")"
+                        )
+                    elif graph_type in {"box", "violin", "histogram"}:
+                        ys = roles["y"] if isinstance(roles["y"], (list, tuple)) else [roles["y"]]
+                        pairs = [f"(#,{_column_index(sheet, y) + 1})" for y in ys]
+                        rhs = pairs[0] if len(pairs) == 1 else "(" + ",".join(pairs) + ")"
+                        source = labtalk_range(f"[{sheet.Parent.Name}]{sheet.Name}!{rhs}")
+                    else:
+                        columns = [column_letters(_column_index(sheet, roles[key])) for key in keys]
+                        source = labtalk_range(f"{ref}!({','.join(columns)})")
                 else:
                     source = "(" + ",".join(serialized_roles[key] for key in keys) + ")"
                 function = "plotxyz iz" if graph_type in {"scatter_3d", "ternary"} else "plotxy iy"
                 command = f"{function}:={source}"
 
             template = catalog_entry["template"]
+            if graph_type in {"violin", "heatmap"}:
+                program = _safe_call(app, "Path", 4)
+                if program:
+                    installed = installed_template(Path(str(program)), graph_type, template)
+                    if installed:
+                        template = installed
+                    elif graph_type == "violin":
+                        # Missing Violin.otpu can silently produce a regular box plot (also 206).
+                        return ResultEnvelope.fail(
+                            "GRAPH_TEMPLATE_UNAVAILABLE",
+                            "Violin template unavailable. Use box or install the Origin violin template.",
+                        )
             name = (
                 f" name:={graph_name}"
                 if graph_name and re.fullmatch(r"[A-Za-z]\w*", graph_name)
                 else ""
             )
-            command += f" plot:={plot_id} ogl:=<new template:={template}{name}>;"
+            if graph_type == "errorbar":
+                command += " plot:=201;"
+            else:
+                command += f" plot:={plot_id} ogl:=<new template:={template}{name}>;"
             previous = {page.Name for page in _collection_items(app.GraphPages)}
-            if app.Execute(command) in (False, 0):
+            accepted = app.Execute(command)
+            if accepted in (False, 0):
                 return ResultEnvelope.fail(
                     "GRAPH_CREATE_REJECTED", f"Origin rejected {graph_type} creation"
                 )
@@ -180,6 +229,46 @@ class GraphOperations(OriginRuntime):
                     data={"created_graph_refs": [page.Name for page in created]},
                 )
             actual_name = str(created[0].Name)
+            if graph_type == "errorbar":
+                layer = app.FindGraphLayer(actual_name)
+                if layer is None or int(layer.DataPlots.Count) != 2:
+                    return ResultEnvelope.fail("GRAPH_CREATE_UNCONFIRMED", "Missing error series")
+                error_dataset = _origin_data_reference(layer.DataPlots.Item(1))
+                if not error_dataset or not re.fullmatch(r"[\w.]+", error_dataset):
+                    return ResultEnvelope.fail("GRAPH_CREATE_UNCONFIRMED", "Missing error dataset")
+                variable = "cx" + uuid4().hex[:8]
+                try:
+                    ok = layer.Execute(f"get {error_dataset} -pt {variable};")
+                    kind = app.LTVar(variable) if ok else None
+                finally:
+                    layer.Execute(f"del -v {variable};")
+                if kind == 200 and retry_error:
+                    # Origin 10.1 can reuse a prior line style on the first XY plot after
+                    # a histogram. Discard only this call's newly created incorrect graph.
+                    if re.fullmatch(r"[A-Za-z]\w*", actual_name) and app.Execute(
+                        f"win -cd {actual_name};"
+                    ):
+                        return execute(retry_error=False)
+                if kind != 231:
+                    return ResultEnvelope.fail(
+                        "GRAPH_CREATE_UNCONFIRMED",
+                        "Origin did not bind Y errors",
+                        data={"plot_type": kind, "command": command, "dataset": error_dataset},
+                    )
+                _execute_graph_commands(layer, ["label -r legend;"], "Error plot styling failed")
+            if graph_type in {"box", "violin", "histogram"} and serialized_roles.get("worksheet"):
+                layer = app.FindGraphLayer(actual_name)
+                if layer is None or int(layer.DataPlots.Count) < len(pairs):
+                    return ResultEnvelope.fail(
+                        "GRAPH_CREATE_UNCONFIRMED", "Missing distribution groups"
+                    )
+                colors = GraphStyle().colors()
+                commands = ["layer -gu;label -r legend;" if len(pairs) > 1 else "label -r legend;"]
+                commands.extend(
+                    f'set %({i + 1},@D) -pfb color("{colors[i % len(colors)]}");'
+                    for i in range(len(pairs))
+                )
+                _execute_graph_commands(layer, commands, "Distribution style failed")
             if graph_name and actual_name != graph_name:
                 created[0].LongName = graph_name
             return ResultEnvelope.ok(
@@ -224,7 +313,8 @@ class GraphOperations(OriginRuntime):
             return ResultEnvelope.fail(getattr(exc, "code", "GRAPH_LAYOUT_INVALID"), str(exc))
 
         return self._submit(
-            lambda: execute_layout(self._require_app(), plan), stage=f"graph_layout_{plan.action}"
+            lambda: execute_layout(self._require_app(), plan),
+            stage=f"graph_layout_{plan.action}",
         )
 
     @_owned_operation
@@ -442,7 +532,10 @@ class GraphOperations(OriginRuntime):
                 def restyle():
                     app = self._require_app()
                     layer = _resolve_graph_layer(app, graph_name)
-                    return {"graph_name": graph_name, "style": apply_style(app, layer, style)}
+                    return {
+                        "graph_name": graph_name,
+                        "style": apply_style(app, layer, style),
+                    }
 
                 return self._submit(restyle, stage="style")
             commands = _graph_configuration_commands(options, labtalk)
@@ -669,7 +762,9 @@ class GraphOperations(OriginRuntime):
                 data = {**result.data, "watermark": watermark}
                 if watermark["status"] == "detected":
                     diagnostic = publish_export(
-                        rendered, target.with_stem(f"{target.stem}-watermarked"), "rename"
+                        rendered,
+                        target.with_stem(f"{target.stem}-watermarked"),
+                        "rename",
                     )
                     return ResultEnvelope.fail(
                         "LICENSE_WATERMARK_DETECTED",
