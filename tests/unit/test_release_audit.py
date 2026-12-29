@@ -111,7 +111,7 @@ def test_release_metadata_and_brand_assets_are_consistent():
 
     assert manifest["version"].split("+", 1)[0] == package["project"]["version"] == runtime_version
     assert re.fullmatch(r"\d+\.\d+\.\d+", runtime_version)
-    assert interface.get("brandColor") == "#DF5B3F"
+    assert interface.get("brandColor") == "#1747CA"
     assert interface.get("composerIcon") == "./assets/origin-automation-composer.png"
     assert interface.get("logo") == "./assets/origin-automation-logo.png"
     for asset_path in (interface["composerIcon"], interface["logo"]):

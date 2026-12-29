@@ -1,6 +1,6 @@
 {
   "name": "origin-com-automation",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Safe serialized Origin COM automation for data analysis, plotting, and export.",
   "author": {
     "name": "Dawn"
@@ -15,7 +15,7 @@
     "longDescription": "Start an owned Origin instance, inspect and copy projects, run explicit analyses, create graphs, and export validated artifacts through a local Python COM bridge.",
     "developerName": "Dawn",
     "category": "Productivity",
-    "brandColor": "#DF5B3F",
+    "brandColor": "#1747CA",
     "composerIcon": "./assets/origin-automation-composer.png",
     "logo": "./assets/origin-automation-logo.png",
     "capabilities": [

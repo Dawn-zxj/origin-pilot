@@ -4,11 +4,11 @@
 <h1 align="center">Origin COM Automation</h1>
 <p align="center">用一句话让 Codex 处理数据、完成拟合，画出能在 Origin 里继续编辑的图。</p>
 <p align="center">
-  <a href="https://github.com/Dawn-zxj/origin-com-automation/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/Dawn-zxj/origin-com-automation?label=Latest%20Release&amp;color=1469CC"></a>
+  <a href="https://github.com/Dawn-zxj/origin-com-automation/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/Dawn-zxj/origin-com-automation?label=Latest%20Release&amp;color=1747CA"></a>
   <a href="https://github.com/Dawn-zxj/origin-com-automation/actions/workflows/unit-tests.yml"><img alt="Build status" src="https://github.com/Dawn-zxj/origin-com-automation/actions/workflows/unit-tests.yml/badge.svg?branch=main"></a>
   <a href="#requirements"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0078D4"></a>
   <a href="#requirements"><img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB"></a>
-  <a href="docs/VALIDATION-0.6.0.md"><img alt="Origin verified 2024" src="https://img.shields.io/badge/Origin_verified-2024-DF5B3F"></a>
+  <a href="docs/VALIDATION-0.6.1.md"><img alt="Origin verified 2024" src="https://img.shields.io/badge/Origin_verified-2024-CA491C"></a>
   <a href="#installation"><img alt="Codex Plugin" src="https://img.shields.io/badge/Codex-Plugin-111111"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2E7D6E"></a>
 </p>
@@ -184,7 +184,7 @@ runtime，不修改系统 Python。
 | 不支持 | 需要认证的远程 Connector、把 PID 差异当作 COM 所有权证明，或只根据观察到的 PID 强制结束 Origin。 |
 
 插件不会把“没有抛出异常”当成科学结果正确的证据。请用 `origin_capabilities` 检查当前 Origin
-版本，并在 [验证记录](docs/VALIDATION-0.6.0.md)中查看准确证据。
+版本，并在 [验证记录](docs/VALIDATION-0.6.1.md)中查看准确证据。
 
 Origin 2024 可能在文字上方多画横线。图库使用 SVG 导出的可选 `repair_text_overlines` 兼容模式。带有数学上划线的图请保留默认关闭状态。该选项不改变 OPJU 和原生 PNG。详见[兼容说明](docs/STYLE-0.5.1.md)。
 
@@ -238,6 +238,6 @@ LabTalk 和 X-Function 是 OriginLab Corporation 的产品或技术名称，相�
 - [用户指南](docs/USER-GUIDE.md)
 - [完整工具参考](docs/TOOL-REFERENCE.md)
 - [架构与安全](docs/ARCHITECTURE.md)
-- [验证记录](docs/VALIDATION-0.6.0.md)
+- [验证记录](docs/VALIDATION-0.6.1.md)
 - [参考与归属](docs/REFERENCES.md)
 - [MIT License](LICENSE)

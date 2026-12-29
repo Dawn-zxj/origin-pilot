@@ -4,11 +4,11 @@
 <h1 align="center">Origin COM Automation</h1>
 <p align="center">From a spreadsheet to an editable Origin project, in one Codex conversation.</p>
 <p align="center">
-  <a href="https://github.com/Dawn-zxj/origin-com-automation/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/Dawn-zxj/origin-com-automation?label=Latest%20Release&amp;color=1469CC"></a>
+  <a href="https://github.com/Dawn-zxj/origin-com-automation/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/Dawn-zxj/origin-com-automation?label=Latest%20Release&amp;color=1747CA"></a>
   <a href="https://github.com/Dawn-zxj/origin-com-automation/actions/workflows/unit-tests.yml"><img alt="Build status" src="https://github.com/Dawn-zxj/origin-com-automation/actions/workflows/unit-tests.yml/badge.svg?branch=main"></a>
   <a href="#requirements"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0078D4"></a>
   <a href="#requirements"><img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB"></a>
-  <a href="docs/VALIDATION-0.6.0.md"><img alt="Origin verified 2024" src="https://img.shields.io/badge/Origin_verified-2024-DF5B3F"></a>
+  <a href="docs/VALIDATION-0.6.1.md"><img alt="Origin verified 2024" src="https://img.shields.io/badge/Origin_verified-2024-CA491C"></a>
   <a href="#installation"><img alt="Codex Plugin" src="https://img.shields.io/badge/Codex-Plugin-111111"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2E7D6E"></a>
 </p>
@@ -197,7 +197,7 @@ New workbooks open inside the project with long names, units, comments and colum
 
 The plugin never treats “no exception” as proof that a scientific result is correct. Check
 `origin_capabilities` for the detected Origin version and the
-[validation record](docs/VALIDATION-0.6.0.md) for exact evidence.
+[validation record](docs/VALIDATION-0.6.1.md) for exact evidence.
 
 Origin 2024 can draw extra lines above text. The gallery uses the optional SVG export flag `repair_text_overlines`. Leave it off for intentional mathematical overbars. It does not change the OPJU or native PNG.
 
@@ -256,6 +256,6 @@ The software is provided under the [MIT License](LICENSE), without warranty of a
 - [User Guide](docs/USER-GUIDE.md)
 - [Complete Tool Reference](docs/TOOL-REFERENCE.md)
 - [Architecture And Safety](docs/ARCHITECTURE.md)
-- [Validation notes](docs/VALIDATION-0.6.0.md)
+- [Validation notes](docs/VALIDATION-0.6.1.md)
 - [References And Attribution](docs/REFERENCES.md)
 - [MIT License](LICENSE)
