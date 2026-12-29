@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.5.1 — Unreleased
+## 0.5.1 — Git marketplace
 
+- Add two reproducible galleries with eight Origin graphs and bilingual quick-start guides.
 - Share optional scientific graph styles across direct tools and FigureSpec. Restyle existing
   layers by reference and report numeric axis readback, sampled legend placement and stage timings.
 - Inspect PNG exports by strips, reuse the watermark result and report margin and contrast risks.
@@ -23,7 +24,7 @@
 
 ## Release policy
 
-`0.2.3` is the current stable line. Versions `0.3.0`, `0.3.1`, and `0.4.0` were local workflow
+The Git marketplace tracks `0.5.1`. The previous tagged release is `0.2.3`. Versions `0.3.0`, `0.3.1`, and `0.4.0` were local workflow
 experiments that increased execution time and orchestration complexity. They are preserved in
 `archive/failed-v0.3.0`, `archive/failed-v0.3.1`, and `archive/failed-v0.4.0` for historical study,
 but are not releases, are not supported, and are not part of `main`.

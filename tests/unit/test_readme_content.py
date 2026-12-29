@@ -42,6 +42,7 @@ EXPECTED_SECTIONS = [
     "references",
 ]
 BADGE_PURPOSES = (
+    ("marketplace", r"\bmarketplace\b"),
     ("version", r"\b(?:version|latest|stable)\b|\brelease\b(?!\s*gates?\b)"),
     ("release-gates", r"\b(?:release\s+gates?|gates?|actions|workflow|ci)\b"),
     ("windows", r"\bwindows\b"),
@@ -114,6 +115,12 @@ def _document_anchors(text: str) -> set[str]:
 def _assert_badge_destinations(
     badges: dict[str, re.Match[str]], text: str, readme_name: str
 ) -> None:
+    import tomllib
+
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]["version"]
+    assert badges["marketplace"]["target"] == "CHANGELOG.md"
+    assert version in badges["marketplace"]["label"]
+    assert version in badges["marketplace"]["image"]
     version_target = urlsplit(badges["version"]["target"])
     assert version_target.scheme.casefold() == "https"
     assert version_target.netloc.casefold() == "github.com"
@@ -403,3 +410,18 @@ def test_readme_local_links_resolve_to_repository_files():
             if not (ROOT / target).resolve().is_file()
         ]
         assert missing == []
+
+
+def test_bilingual_galleries_are_available_and_reproducible():
+    from PIL import Image
+
+    for readme, suffix in [(ENGLISH, ""), (CHINESE, ".zh-CN")]:
+        text = _read(readme)
+        for gallery in ("gallery", "distributions"):
+            asset = f"assets/{gallery}{suffix}.png"
+            assert f"]({asset})" in text
+            assert f"](examples/{gallery}.py)" in text
+            with Image.open(ROOT / asset) as image:
+                assert image.width >= 1200 and image.height >= 1000
+                image.verify()
+        assert text.index("assets/gallery") < text.index("<!-- section:what-it-does -->")
