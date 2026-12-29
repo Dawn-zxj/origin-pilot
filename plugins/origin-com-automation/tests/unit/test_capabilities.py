@@ -34,5 +34,13 @@ def test_legacy_and_current_version_gates_agree():
         for key in ("image.import", "image.export_convert", "graph.export_svg"):
             assert report[key]["status"] == "unsupported"
             assert report[key]["version_gate_applied"]
-    assert capability_report("9.85")["image.import"]["status"] == "verified"
+    for version in ("9.85", "9.9", "9.9.0.225", "10.0", "10.2"):
+        report = capability_report(version)
+        assert report["image.import"]["status"] == "supported_unverified"
+        assert report["graph.export_svg"]["status"] == "supported_unverified"
+    for version in (None, "9.8", "10.3"):
+        scatter = capability_report(version)["graph.scatter"]
+        assert scatter["status"] == "supported_unverified"
+        assert scatter["verified_on"] == "10.1.0.178"
+        assert scatter["instance_tested"] is False
     assert capability_report("10.1.0.178")["graph.apply_template"]["status"] == "unsupported"

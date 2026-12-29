@@ -50,6 +50,8 @@ class GraphStyle(StrictModel):
     font: str = Field(default="Arial", pattern=r"^[\w -]{1,60}$")
     frame: bool = False
     preserve_series: bool = False
+    # Recompute axes and legend from the data of an existing layer on request.
+    auto_layout: bool = False
 
     @model_validator(mode="after")
     def check_style(self):
@@ -63,10 +65,25 @@ class GraphStyle(StrictModel):
             raise ValueError("series_labels requires a visible, generated legend")
         return self
 
-    def colors(self) -> list[str]:
+    def colors(self, count: int | None = None) -> list[str]:
         if isinstance(self.palette, list):
             return self.palette
-        return palette_catalog()[self.palette]["colors"]
+        colors = palette_catalog()[self.palette]["colors"]
+        if count and count > 1 and self.palette.startswith(("sequential_", "diverging_")):
+            # Sample the entire scale, including both endpoints for small groups.
+            output = []
+            for i in range(count):
+                position = i * (len(colors) - 1) / (count - 1)
+                left = int(position)
+                frac = position - left
+                a, b = colors[left], colors[min(left + 1, len(colors) - 1)]
+                rgb = [
+                    round(int(a[k : k + 2], 16) * (1 - frac) + int(b[k : k + 2], 16) * frac)
+                    for k in (1, 3, 5)
+                ]
+                output.append("#" + "".join(f"{c:02X}" for c in rgb))
+            return output
+        return colors
 
     def check_count(self, count: int) -> None:
         if count < 1 or self.series_labels is not None and len(self.series_labels) != count:

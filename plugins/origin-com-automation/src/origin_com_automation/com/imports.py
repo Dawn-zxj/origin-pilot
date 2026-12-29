@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+import unicodedata
 from typing import Any
 
 from ..contracts import Artifact, ResultEnvelope
@@ -37,6 +38,56 @@ from .worksheet_support import (
     normalize_cell as _normalize_cell,
 )
 from .worksheets import WorksheetOperations
+
+
+def _display_width(label: str, values: list[Any]) -> int:
+    """Approximate character widths without scanning a large column a second time."""
+
+    def length(value: Any) -> int:
+        return sum(
+            2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(value)[:42]
+        )
+
+    sample = values[:: max(1, len(values) // 64)] + values[-1:]
+    return min(42, max(14, length(label) + 3, *(length(v) + 2 for v in sample)))
+
+
+def _layout_import(sheet: Any, columns: list[list[Any]], labels: list[str] | None) -> dict:
+    """Only new books: show the page inside Origin, never reveal the background app."""
+    widths = [
+        _display_width(labels[i] if labels and i < len(labels) else "", values)
+        for i, values in enumerate(columns)
+    ]
+    try:
+        page = sheet.Parent
+        page.Show = 1
+        commands = ["wks.labels(LUC);"]
+        commands.extend(f"wks.col{i}.width={width};" for i, width in enumerate(widths, 1))
+        for offset in range(0, len(commands), 48):
+            if sheet.Execute("".join(commands[offset : offset + 48])) in (0, False):
+                raise ValueError("Worksheet layout command rejected")
+        return {"applied": True, "widths": widths, "page_visible": bool(page.Show)}
+    except Exception as exc:
+        # Formatting is optional on older COM servers. Data validation already passed.
+        return {"applied": False, "reason": str(exc)}
+
+
+def _finish_import(
+    data: dict,
+    sheet: Any,
+    columns: list[list[Any]],
+    labels: list[str] | None,
+    target_mode: str,
+) -> ResultEnvelope:
+    warnings = []
+    if target_mode == "new_workbook":
+        layout = _layout_import(sheet, columns, labels)
+        data["layout"] = layout
+        if not layout["applied"] or not layout["page_visible"]:
+            warnings.append(
+                "Imported values verified. Check worksheet visibility and column widths."
+            )
+    return ResultEnvelope.ok(data, warnings=warnings)
 
 
 def _verify_import_columns(
@@ -218,7 +269,11 @@ class ImportOperations(WorksheetOperations):
                 actual_source = str(sheet.GetStrProp("DC.Source") or "")
                 actual_selection = str(sheet.GetStrProp("DC.Sel") or "")
                 actual_options = str(sheet.GetStrProp("DC.Optn") or "")
-                if plan.action == "create" and Path(actual_source).resolve() != plan.source:
+                # Origin saves links relative to the open OPJU, not the MCP working directory.
+                resolved_source = Path(actual_source)
+                if self._project_path and not resolved_source.is_absolute():
+                    resolved_source = self._project_path.parent / resolved_source
+                if plan.action == "create" and resolved_source.resolve() != plan.source:
                     return ResultEnvelope.fail(
                         "CONNECTOR_CREATE_UNCONFIRMED",
                         "Data Connector source readback did not match",
@@ -393,7 +448,14 @@ class ImportOperations(WorksheetOperations):
                 _exception_error_code(exc),
                 f"Data source could not be read: {source}",
             )
-        if source.suffix.lower() not in {".xlsx", ".xlsm", ".xls", ".csv", ".tsv", ".txt"}:
+        if source.suffix.lower() not in {
+            ".xlsx",
+            ".xlsm",
+            ".xls",
+            ".csv",
+            ".tsv",
+            ".txt",
+        }:
             return ResultEnvelope.fail(
                 "UNSUPPORTED_INPUT", f"Unsupported data file: {source.suffix}"
             )
@@ -524,9 +586,12 @@ class ImportOperations(WorksheetOperations):
             def validate_linked_import() -> ResultEnvelope:
                 app = self._require_app()
                 sheet = _resolve_worksheet(app, actual_ref)
-                profiles, mismatched_columns, empty_destination_columns, label_mismatches = (
-                    _verify_import_columns(sheet, source_columns, column_labels)
-                )
+                (
+                    profiles,
+                    mismatched_columns,
+                    empty_destination_columns,
+                    label_mismatches,
+                ) = _verify_import_columns(sheet, source_columns, column_labels)
                 data = {
                     "worksheet": target_name,
                     "worksheet_ref": actual_ref,
@@ -577,7 +642,7 @@ class ImportOperations(WorksheetOperations):
                             "label_mismatches": label_mismatches,
                         },
                     )
-                return ResultEnvelope.ok(data)
+                return _finish_import(data, sheet, source_columns, column_labels, target_mode)
 
             linked_result = self._submit(validate_linked_import, stage="validate_linked_import")
             if not linked_result.success:
@@ -586,6 +651,7 @@ class ImportOperations(WorksheetOperations):
                 linked_result.data,
                 artifacts=[Artifact(str(source), "linked_input_data")],
                 duration_ms=linked_result.duration_ms,
+                warnings=linked_result.warnings,
             )
 
         # Existing sheets use the same read/merge/verify path as explicit patches.
@@ -720,9 +786,12 @@ class ImportOperations(WorksheetOperations):
                         pass
 
             self._current_stage = "validate"
-            profiles, mismatched_columns, empty_destination_columns, label_mismatches = (
-                _verify_import_columns(sheet, source_columns, column_labels)
-            )
+            (
+                profiles,
+                mismatched_columns,
+                empty_destination_columns,
+                label_mismatches,
+            ) = _verify_import_columns(sheet, source_columns, column_labels)
             result_data = {
                 "worksheet": target_name,
                 "worksheet_ref": worksheet_ref,
@@ -758,7 +827,7 @@ class ImportOperations(WorksheetOperations):
                     "Origin readback did not match one or more imported columns",
                     data={**result_data, "failed_columns": mismatched_columns},
                 )
-            return ResultEnvelope.ok(result_data)
+            return _finish_import(result_data, sheet, source_columns, column_labels, target_mode)
 
         result = self._submit(import_rows)
         if result.success:

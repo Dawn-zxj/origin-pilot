@@ -487,3 +487,68 @@ def test_python_failure_and_missing_pairs_do_not_poison_sta(monkeypatch):
         assert controller.list_analysis_operations().success
     finally:
         worker.stop()
+
+
+def test_independent_samples_keep_unpaired_rows_and_read_two_ranges():
+    app = PythonApp()
+    app.sheet.Cols = 100
+    calls = []
+
+    def get_data(r1, c1, r2, c2, dtype):
+        calls.append((c1, c2))
+        return {0: [1, 2, 3], 99: [4, 5, 6, 1, 2]}[c1]
+
+    app.sheet.GetData = get_data
+    controller = owned_controller(app)
+    args = dict(worksheet_name="[Book1]Data", x_column=0, y_column=99,
+                options={"backend": "python"}, method="two_sample_ttest")
+    result = controller.run_analysis(**args)
+    assert calls == [(0, 0), (99, 99)]
+    assert result.data["selection"]["rows_after_filter"] == 5
+    assert result.data["result"]["p_value"] == pytest.approx(0.19398661790956767)
+    filtered = controller.run_analysis(
+        **args, filters=[{"column": "x", "operator": "gt", "value": 1}]
+    )
+    assert filtered.data["result"]["sample_sizes"] == [2, 5]
+
+
+@pytest.mark.parametrize("method", ["descriptive_statistics", "one_sample_ttest", "fft"])
+def test_single_y_ignores_missing_x_unless_x_filter(method):
+    app = PythonApp()
+    calls = []
+
+    def get_data(r1, c1, r2, c2, dtype):
+        calls.append((c1, c2))
+        if c1 == 1:
+            return [2, 10, 6]
+        return [(1, 2), (None, 10), (2, 6)]
+
+    app.sheet.GetData = get_data
+    controller = owned_controller(app)
+    args = dict(worksheet_name="[Book1]Data", x_column=0, y_column=1,
+                options={"backend": "python", "return_row_indices": True}, method=method)
+    result = controller.run_analysis(**args)
+    assert result.success
+    assert calls == [(1, 1)]
+    assert result.data["selection"]["row_indices"] == [0, 1, 2]
+    filtered = controller.run_analysis(
+        **args, filters=[{"column": "x", "operator": "gt", "value": 0}]
+    )
+    assert filtered.success
+    assert filtered.data["selection"]["row_indices"] == [0, 2]
+
+
+@pytest.mark.parametrize(("stencil", "expected"), [
+    ("gradient", [5, 3, 2]), ("forward", [5, 3]),
+    ("backward", [3, 2]), ("central", [3])
+])
+def test_analysis_row_mapping_accounts_for_selection_and_stencil(stencil, expected):
+    app = PythonApp()
+    app.sheet.GetData = lambda *args: [(1, 1), (2, 4), (3, None), (4, 16)]
+    result = owned_controller(app).run_analysis(
+        worksheet_name="[Book1]Data", x_column=0, y_column=1, method="derivative",
+        options={"backend": "python", "return_row_indices": True, "derivative_method": stencil},
+        row_start=2, row_order="reverse",
+    )
+    assert result.success
+    assert result.data["selection"]["row_indices"] == expected

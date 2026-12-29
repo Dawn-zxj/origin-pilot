@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+- Keep independent samples intact, handle nonuniform derivatives and reject undefined numeric results.
+- Show new workbooks, fit column widths, and preserve editable data through project reopen.
+- Append aligned Python results with `output_column` and use them in later analyses and plots.
+- Add native box, violin and Y-error plots. Improve histogram bindings, categorical bars, legend placement, palettes and existing-layer layout.
+- Detect uncached Excel formulas, read whitespace TXT snapshots and invalidate stale plans after input changes.
+- Correct Origin 9.9 version ordering and distinguish catalog evidence from instance verification.
+- Refresh the MCP tool list after updating. The 45 tool names are unchanged. Rebuild saved FigureSpec plans.
+- See the [validation record](docs/VALIDATION-0.6.0.md) for scope and limitations.
+
 ## 0.5.1 — Git marketplace
 
 - Add two reproducible galleries with eight Origin graphs and bilingual quick-start guides.

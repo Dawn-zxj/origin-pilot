@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import codecs
 import csv
 import math
 import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, TextIO
 
 from .utils.hashing import sha256_file
 
@@ -51,17 +52,77 @@ def _normalize_cell(value: Any) -> Any:
     return value
 
 
+def _txt_delimiter(handle: TextIO) -> str:
+    """Use explicit separators first. Avoid splitting a lone header like Voltage (V)."""
+    sample = []
+    for line in handle:
+        if line.strip():
+            sample.append(line)
+        if len(sample) == 16:
+            break
+    handle.seek(0)
+    for sep in ("\t", ","):
+        if any(len(row) > 1 for row in csv.reader(sample, delimiter=sep)):
+            return sep
+    if any(
+        len(row) > 1
+        for row in csv.reader(
+            (line.strip() for line in sample[1:] or sample), delimiter=" ", skipinitialspace=True
+        )
+    ):
+        return " "
+    return ","
+
+
 def _read_delimited(path: Path) -> tuple[list[str], list[list[Any]]]:
-    delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        if path.suffix.lower() == ".txt":
-            delimiter = "\t" if "\t" in handle.readline() else ","
-            handle.seek(0)
-        rows = [
-            [_coerce_text(value) for value in row]
-            for row in csv.reader(handle, delimiter=delimiter)
-        ]
-    return ["Data"], rows
+    def parse(encoding: str) -> list[list[Any]]:
+        with path.open("r", encoding=encoding, newline="") as handle:
+            delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
+            if path.suffix.lower() == ".txt":
+                delimiter = _txt_delimiter(handle)
+            lines = (line.strip() for line in handle) if delimiter == " " else handle
+            reader = csv.reader(lines, delimiter=delimiter, skipinitialspace=delimiter == " ")
+            rows = [[_coerce_text(value) for value in row] for row in reader]
+            # Instrument exports often leave units outside of quotes. Rejoin
+            # them only when this restores the width of the data rows.
+            if delimiter == " " and _has_header(rows) and len(rows[0]) > len(rows[1]):
+                labels: list[str] = []
+                for token in rows[0]:
+                    if labels and token and re.fullmatch(r"\(.+\)|\[.+\]", token):
+                        labels[-1] += " " + token
+                    else:
+                        labels.append(token or "")
+                if len(labels) == len(rows[1]):
+                    rows[0] = labels
+            return rows
+
+    with path.open("rb") as source:
+        prefix = source.read(4)
+    if prefix.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return ["Data"], parse("utf-32")
+    if prefix.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return ["Data"], parse("utf-16")
+    try:
+        return ["Data"], parse("utf-8-sig")
+    except UnicodeDecodeError:
+        return ["Data"], parse("gb18030")
+
+
+def _check_formula_cache(path: Path, sheet: str, blanks: set[tuple[int, int]]) -> None:
+    """Distinguish missing formula caches from ordinary blank cells."""
+    import openpyxl
+
+    book = openpyxl.load_workbook(path, read_only=True, data_only=False)
+    try:
+        for row in book[sheet].iter_rows():
+            for cell in row:
+                if cell.data_type == "f" and (cell.row, cell.column) in blanks:
+                    raise DataInspectionError(
+                        f"{sheet}!{cell.coordinate} is a formula without a cached result. "
+                        "Recalculate and save the workbook in Excel before importing."
+                    )
+    finally:
+        book.close()
 
 
 def _read_xlsx(path: Path, sheet_name: str | None) -> tuple[list[str], str, list[list[Any]]]:
@@ -74,13 +135,22 @@ def _read_xlsx(path: Path, sheet_name: str | None) -> tuple[list[str], str, list
         if selected not in sheets:
             raise DataInspectionError(f"Excel worksheet does not exist: {selected}")
         worksheet = workbook[selected]
-        rows = [
-            [_normalize_cell(value) for value in row]
-            for row in worksheet.iter_rows(values_only=True)
-        ]
-        return sheets, selected, rows
+        rows = []
+        blanks = set()
+        for row in worksheet.iter_rows():
+            values = []
+            for cell in row:
+                # Missing cells have no coordinate. Cached empty strings carry
+                # a string type. Neither needs a second pass over the sheet.
+                if cell.value is None and cell.data_type == "n" and hasattr(cell, "row"):
+                    blanks.add((cell.row, cell.column))
+                values.append(_normalize_cell(cell.value))
+            rows.append(values)
     finally:
         workbook.close()
+    if blanks:
+        _check_formula_cache(path, selected, blanks)
+    return sheets, selected, rows
 
 
 def _read_xls(path: Path, sheet_name: str | None) -> tuple[list[str], str, list[list[Any]]]:

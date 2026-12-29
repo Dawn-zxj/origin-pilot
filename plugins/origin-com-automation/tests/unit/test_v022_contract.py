@@ -6,7 +6,7 @@ import json
 from origin_com_automation.server import create_server
 
 
-BASELINE_TOOL_SCHEMA_SHA256 = "959d44b2614a922f67b1b1d38415fa905bdefe5a732fd03170dc4469922cdd58"
+BASELINE_TOOL_SCHEMA_SHA256 = "cb3f46fa296c0a2d92d59418bde1828e68e7c89a8c38c9a9c5c09e562881341b"
 
 
 def _tool_contract() -> list[dict[str, object]]:
@@ -17,7 +17,7 @@ def _tool_contract() -> list[dict[str, object]]:
     ]
 
 
-def test_v051_tool_surface_has_45_tools_and_stable_schema_digest():
+def test_tool_surface_has_45_tools_and_stable_schema_digest():
     payload = _tool_contract()
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 

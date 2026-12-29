@@ -7,6 +7,8 @@ from typing import Any
 
 import numpy as np
 
+Y_ONLY_METHODS = {"descriptive_statistics", "one_sample_ttest", "fft"}
+
 SUPPORTED_ANALYSES = {
     "descriptive_statistics",
     "linear_fit",
@@ -73,7 +75,7 @@ def build_analysis_request(
     if not x_column.strip() or not y_column.strip():
         raise ValueError("x_column and y_column are required")
     normalized_options = dict(options or {})
-    common_options = {"backend", "create_operation", "recalculate_mode"}
+    common_options = {"backend", "create_operation", "recalculate_mode", "return_row_indices"}
     unknown = sorted(set(normalized_options) - (ALLOWED_OPTIONS[method] | common_options))
     if unknown:
         raise ValueError(f"Unsupported {method} options: {', '.join(unknown)}")
@@ -85,8 +87,17 @@ def build_analysis_request(
     )
 
 
-def _numeric_arrays(x_values: list[Any], y_values: list[Any]) -> tuple[np.ndarray, np.ndarray]:
-    if len(x_values) != len(y_values) or not x_values:
+def _numeric_arrays(
+    method: str, x_values: list[Any], y_values: list[Any]
+) -> tuple[np.ndarray, np.ndarray]:
+    if method in Y_ONLY_METHODS:
+        x_values = []
+        if not y_values:
+            raise ValueError("y must contain at least one value")
+    elif method == "two_sample_ttest":
+        if min(len(x_values), len(y_values)) < 2:
+            raise ValueError("independent t-test requires at least two values per sample")
+    elif len(x_values) != len(y_values) or not x_values:
         raise ValueError("x and y must contain the same non-zero number of values")
     x = np.asarray([float(value) for value in x_values], dtype=float)
     y = np.asarray([float(value) for value in y_values], dtype=float)
@@ -109,16 +120,33 @@ def run_analysis_data(
         y_column="y",
         options=options,
     )
-    x, y = _numeric_arrays(x_values, y_values)
+    x, y = _numeric_arrays(method, x_values, y_values)
     opts = {
         key: value
         for key, value in request.options.items()
-        if key not in {"create_operation", "recalculate_mode"}
+        if key not in {"create_operation", "recalculate_mode", "return_row_indices"}
     }
     backend = str(opts.get("backend", "python"))
     if backend != "python":
         raise ValueError("run_analysis_data only executes the python backend")
 
+    result = _compute(method, x, y, opts, backend)
+    _check_finite_result(result)
+    return result
+
+
+def _check_finite_result(result: dict[str, Any]) -> None:
+    # SciPy may warn and return NaN or infinity for undefined statistics.
+    for key, value in result.items():
+        if isinstance(value, dict):
+            _check_finite_result(value)
+        elif isinstance(value, (float, list)) and not np.isfinite(value).all():
+            raise ValueError(f"Undefined or non-finite analysis result for {key}")
+
+
+def _compute(
+    method: str, x: np.ndarray, y: np.ndarray, opts: dict[str, Any], backend: str
+) -> dict[str, Any]:
     if method == "descriptive_statistics":
         return {
             "count": int(y.size),
@@ -214,6 +242,8 @@ def run_analysis_data(
 
         if x.size < 3:
             raise ValueError("correlation requires at least three paired samples")
+        if np.ptp(x) == 0 or np.ptp(y) == 0:
+            raise ValueError("correlation requires two non-constant samples")
         correlation_method = str(opts.get("correlation_method", "pearson"))
         if correlation_method == "pearson":
             result = stats.pearsonr(x, y)
@@ -232,6 +262,8 @@ def run_analysis_data(
     if method in {"one_sample_ttest", "two_sample_ttest", "paired_ttest"}:
         from scipy import stats
 
+        if y.size < 2:
+            raise ValueError("t-test requires at least two observations")
         alternative = str(opts.get("alternative", "two-sided"))
         if alternative not in {"two-sided", "less", "greater"}:
             raise ValueError("alternative must be two-sided, less, or greater")
@@ -247,7 +279,11 @@ def run_analysis_data(
                 equal_var=equal_variance,
                 alternative=alternative,
             )
-            extra = {"equal_variance": equal_variance, "paired": False}
+            extra = {
+                "equal_variance": equal_variance,
+                "paired": False,
+                "sample_sizes": [int(x.size), int(y.size)],
+            }
         else:
             result = stats.ttest_rel(x, y, alternative=alternative)
             extra = {"paired": True}
@@ -281,6 +317,8 @@ def run_analysis_data(
         }
 
     if method == "pca":
+        if x.size < 2 or (np.ptp(x) == 0 and np.ptp(y) == 0):
+            raise ValueError("PCA requires at least two samples with nonzero variance")
         matrix = np.column_stack((x, y))
         components = int(opts.get("components", 2))
         if components < 1 or components > min(matrix.shape):
@@ -312,7 +350,11 @@ def run_analysis_data(
         degree = 1 if method == "linear_fit" else int(opts.get("degree", opts.get("polyorder", 2)))
         if degree < 1 or degree >= x.size:
             raise ValueError("fit degree must be at least 1 and smaller than the sample count")
-        coefficients = np.polyfit(x, y, degree)
+        if np.ptp(x) == 0:
+            raise ValueError("fit requires non-constant x values")
+        coefficients, _, rank, _, _ = np.polyfit(x, y, degree, full=True)
+        if rank < degree + 1:
+            raise ValueError("fit is rank deficient, check x values or reduce the degree")
         fitted = np.polyval(coefficients, x)
         residual = y - fitted
         total = float(np.sum((y - np.mean(y)) ** 2))
@@ -354,6 +396,10 @@ def run_analysis_data(
         edge_order = int(opts.get("edge_order", 1))
         if edge_order not in {1, 2}:
             raise ValueError("edge_order must be 1 or 2")
+        if derivative_method in {"gradient", "central"}:
+            dx = np.diff(x)
+            if np.any(dx > 0) and np.any(dx < 0):
+                raise ValueError("split reversing x scans into monotonic branches before differentiation")
         derivative_x = x.copy()
         derivative = y.copy()
         for _ in range(order):
@@ -375,9 +421,8 @@ def run_analysis_data(
             else:
                 if derivative.size < 3:
                     raise ValueError("Not enough points for a central derivative")
-                derivative = (derivative[2:] - derivative[:-2]) / (
-                    derivative_x[2:] - derivative_x[:-2]
-                )
+                # Three-point central stencil with separate left and right spacings.
+                derivative = np.gradient(derivative, derivative_x)[1:-1]
                 derivative_x = derivative_x[1:-1]
         return {
             "x": derivative_x.tolist(),

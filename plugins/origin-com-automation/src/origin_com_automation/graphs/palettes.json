@@ -13,6 +13,13 @@
     "grayscale_safe": false,
     "notes": "Use markers or line styles as an additional redundant encoding."
   },
+  "diverging_bias": {
+    "colors": ["#1949A0", "#268BBA", "#667580", "#DC743F", "#B1194D"],
+    "max_series": 5,
+    "colorblind_safe": false,
+    "grayscale_safe": false,
+    "notes": "Ordered negative to positive series with a neutral midpoint."
+  },
   "sequential_viridis": {
     "colors": ["#440154", "#3B528B", "#21918C", "#5EC962", "#FDE725"],
     "max_series": 5,

@@ -24,15 +24,36 @@ class GraphType:
 
 GRAPH_TYPES = (
     GraphType(
-        "scatter", "2d", ("x", "y"), ("label", "worksheet"), "worksheet", 201, None, "verified"
+        "scatter",
+        "2d",
+        ("x", "y"),
+        ("label", "worksheet"),
+        "worksheet",
+        201,
+        None,
+        "verified",
     ),
     GraphType("line", "2d", ("x", "y"), ("worksheet",), "worksheet", 200, None, "verified"),
     GraphType(
-        "line_symbol", "2d", ("x", "y"), ("label", "worksheet"), "worksheet", 202, None, "verified"
+        "line_symbol",
+        "2d",
+        ("x", "y"),
+        ("label", "worksheet"),
+        "worksheet",
+        202,
+        None,
+        "verified",
     ),
     GraphType("bar", "2d", ("x", "y"), ("worksheet",), "worksheet", 203, None, "verified"),
     GraphType(
-        "area", "2d", ("x", "y"), ("worksheet",), "worksheet", None, "Area", "supported_unverified"
+        "area",
+        "2d",
+        ("x", "y"),
+        ("worksheet",),
+        "worksheet",
+        None,
+        "Area",
+        "supported_unverified",
     ),
     GraphType(
         "histogram",
@@ -48,9 +69,9 @@ GRAPH_TYPES = (
         "box",
         "statistical",
         ("y",),
-        ("group", "worksheet"),
+        ("worksheet",),
         "worksheet",
-        None,
+        206,
         "Box",
         "supported_unverified",
     ),
@@ -58,10 +79,20 @@ GRAPH_TYPES = (
         "violin",
         "statistical",
         ("y",),
-        ("group", "worksheet"),
+        ("worksheet",),
         "worksheet",
-        None,
+        206,
         "Violin",
+        "supported_unverified",
+    ),
+    GraphType(
+        "errorbar",
+        "2d",
+        ("x", "y", "y_error"),
+        ("worksheet",),
+        "worksheet",
+        201,
+        "Origin",
         "supported_unverified",
     ),
     GraphType(
@@ -114,8 +145,26 @@ GRAPH_TYPES = (
         "Bubble",
         "supported_unverified",
     ),
-    GraphType("contour", "matrix", ("z",), (), "matrix", 226, "contour", "supported_unverified"),
-    GraphType("heatmap", "matrix", ("z",), (), "matrix", 105, "heatmap", "supported_unverified"),
+    GraphType(
+        "contour",
+        "matrix",
+        ("z",),
+        (),
+        "matrix",
+        226,
+        "contour",
+        "supported_unverified",
+    ),
+    GraphType(
+        "heatmap",
+        "matrix",
+        ("z",),
+        (),
+        "matrix",
+        105,
+        "Heat_Map",
+        "supported_unverified",
+    ),
     GraphType("surface_3d", "3d", ("z",), (), "matrix", 103, "glmesh", "supported_unverified"),
     GraphType(
         "scatter_3d",
@@ -169,4 +218,14 @@ def validate_graph_request(graph_id: str, roles: Mapping[str, Any]) -> dict[str,
         raise GraphCatalogError(f"unsupported roles for {graph_id}: {', '.join(unsupported)}")
     if any(value is None or str(value).strip() == "" for value in roles.values()):
         raise GraphCatalogError("graph role references must be non-empty")
+    ys = roles.get("y")
+    if isinstance(ys, (list, tuple)):
+        if not ys or any(not str(y).strip() for y in ys):
+            raise GraphCatalogError("y must contain at least one valid column")
+        if "label" in roles and len(ys) != 1:
+            raise GraphCatalogError("label requires a single Y column")
+        if spec.status != "verified" and graph_id not in {"box", "violin"}:
+            raise GraphCatalogError(f"{graph_id} requires a single Y column")
+    if any(isinstance(v, (list, tuple)) for k, v in roles.items() if k != "y"):
+        raise GraphCatalogError("Only y can contain multiple columns")
     return graph_catalog()[graph_id]

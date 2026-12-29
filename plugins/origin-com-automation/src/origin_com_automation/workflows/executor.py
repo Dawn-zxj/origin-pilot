@@ -13,7 +13,7 @@ from ..contracts import ResultEnvelope
 from ..graphs.preview import inspect_png
 from ..native.formulas import column_index
 from ..utils.runtime import controller_origin_version
-from .figurespec import FigureSpec, compile_figure_spec
+from .figurespec import COLUMN_RESULTS, FigureSpec, compile_figure_spec
 
 
 class FigureExecutionError(RuntimeError):
@@ -104,7 +104,8 @@ class _FigureRun:
             )
             if session.get("already_active") or session.get("owned") is False:
                 raise _StageFailure(
-                    "SESSION_ALREADY_ACTIVE", "FigureSpec requires a fresh owned session"
+                    "SESSION_ALREADY_ACTIVE",
+                    "FigureSpec requires a fresh owned session",
                 )
             started = True
             worksheet = self.load_input()
@@ -127,7 +128,12 @@ class _FigureRun:
         return self.outcome
 
     def run(
-        self, name: str, method: Callable[..., ResultEnvelope], /, *args: Any, **kwargs: Any
+        self,
+        name: str,
+        method: Callable[..., ResultEnvelope],
+        /,
+        *args: Any,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         self.stage = name
         self.context.stage(name, mutation=name != "qa")
@@ -169,7 +175,10 @@ class _FigureRun:
         source = Path(path)
         working = source.with_name(f".origin-{uuid4().hex}.opju")
         data = self.run(
-            stage, self.controller.open_project, source_path=path, working_copy_path=str(working)
+            stage,
+            self.controller.open_project,
+            source_path=path,
+            working_copy_path=str(working),
         )
         if data.get("working_copy_exists") and data.get("working_copy_path") == str(working):
             info = working.stat()
@@ -211,7 +220,9 @@ class _FigureRun:
         planned = self.plan["resolved_input_worksheet_ref"]
         if not worksheet and (planned or not requested):
             raise _StageFailure(
-                "FIGURE_INPUT_REF_UNCONFIRMED", "Import did not return worksheet_ref", imported
+                "FIGURE_INPUT_REF_UNCONFIRMED",
+                "Import did not return worksheet_ref",
+                imported,
             )
         if planned and worksheet != planned:
             raise _StageFailure(
@@ -223,19 +234,32 @@ class _FigureRun:
 
     def analyze_and_plot(self, worksheet: str) -> None:
         def resolve(reference: Any) -> Any:
-            aliases = (None, self.spec.input.worksheet_ref, self.plan["resolved_workbook"])
+            aliases = (
+                None,
+                self.spec.input.worksheet_ref,
+                self.plan["resolved_workbook"],
+            )
             return worksheet if reference in aliases else reference
 
+        outputs: dict[tuple[str, str], int] = {}
+
+        def column(ref, value):
+            if isinstance(value, list):
+                return [column(ref, v) for v in value]
+            return outputs.get((ref, value), value)
+
         for analysis in self.spec.analyses:
+            ref = resolve(analysis.worksheet_ref)
             self.outcome["analyses"][analysis.id] = self.run(
                 analysis.stage,
                 self.controller.run_analysis,
-                worksheet_name=resolve(analysis.worksheet_ref),
+                worksheet_name=ref,
                 method=analysis.method,
-                x_column=analysis.x_column,
-                y_column=analysis.y_column,
+                x_column=column(ref, analysis.x_column),
+                y_column=column(ref, analysis.y_column),
                 options={
                     **analysis.options,
+                    **({"return_row_indices": True} if analysis.output_column else {}),
                     "backend": analysis.backend,
                     "create_operation": analysis.create_operation,
                     "recalculate_mode": analysis.recalculate_mode,
@@ -243,10 +267,29 @@ class _FigureRun:
                 row_start=analysis.row_start,
                 row_end=analysis.row_end,
             )
+            if analysis.output_column:
+                data = self.outcome["analyses"][analysis.id]
+                written = self.run(
+                    "analysis_output",
+                    self.controller.append_analysis_column,
+                    ref,
+                    analysis.output_column,
+                    data["selection"].pop("row_indices"),
+                    data["result"][COLUMN_RESULTS[analysis.method]],
+                )
+                data["output_column"] = written
+                outputs[ref, analysis.output_column] = written["index"]
+
         for plot in self.spec.plots:
             roles = dict(plot.roles)
-            if "worksheet" in roles or self.plan["plot_capabilities"][plot.id] == "verified":
+            if (
+                "worksheet" in roles
+                or self.plan["plot_capabilities"][plot.id] == "verified"
+                or plot.graph_type in {"box", "violin", "histogram", "errorbar"}
+            ):
                 roles["worksheet"] = resolve(roles.get("worksheet"))
+                for key in roles.keys() - {"worksheet"}:
+                    roles[key] = column(roles["worksheet"], roles[key])
             if plot.graph_type == "existing":
                 graph = self.run(
                     "plot",

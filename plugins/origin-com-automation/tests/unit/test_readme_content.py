@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,29 +27,7 @@ HTML_ANCHOR = re.compile(
 MERMAID_BLOCK = re.compile(r"```mermaid\s*(.*?)```", re.IGNORECASE | re.DOTALL)
 LIST_ITEM = re.compile(r"^\s*(?:\d+[.)]|[-*+])\s+(.+)$", re.MULTILINE)
 SUBHEADING = re.compile(r"^#{3,6}\s+(.+)$", re.MULTILINE)
-EXPECTED_SECTIONS = [
-    "what-it-does",
-    "capabilities",
-    "ask-codex",
-    "examples",
-    "installation",
-    "defaults",
-    "scope-limits",
-    "troubleshooting",
-    "architecture",
-    "disclaimer",
-    "references",
-]
-BADGE_PURPOSES = (
-    ("marketplace", r"\bmarketplace\b"),
-    ("version", r"\b(?:version|latest|stable)\b|\brelease\b(?!\s*gates?\b)"),
-    ("release-gates", r"\b(?:release\s+gates?|gates?|actions|workflow|ci)\b"),
-    ("windows", r"\bwindows\b"),
-    ("python", r"\bpython\b"),
-    ("origin-verified", r"\borigin\b"),
-    ("codex-plugin", r"\bcodex\b"),
-    ("mit-license", r"\b(?:mit|license)\b"),
-)
+EXPECTED_SECTIONS = ["what-it-does", "installation", "gallery", "examples", "ask-codex", "defaults"]
 
 
 def _read(path: Path) -> str:
@@ -83,81 +60,6 @@ def _assert_prompt_scenarios(text: str, patterns: tuple[str, ...]) -> None:
         assert re.search(pattern, heading, flags=re.IGNORECASE), heading
 
 
-def _badges_by_purpose(text: str) -> dict[str, re.Match[str]]:
-    badges = list(CLICKABLE_BADGE.finditer(text))
-    assert len(badges) == len(BADGE_PURPOSES)
-
-    matches: dict[str, re.Match[str]] = {}
-    for purpose, pattern in BADGE_PURPOSES:
-        candidates = [
-            badge
-            for badge in badges
-            if re.search(pattern, badge["label"], flags=re.IGNORECASE)
-        ]
-        assert len(candidates) == 1, f"expected one {purpose} badge, found {len(candidates)}"
-        matches[purpose] = candidates[0]
-
-    assert len({badge.start() for badge in matches.values()}) == len(BADGE_PURPOSES)
-    return matches
-
-
-def _document_anchors(text: str) -> set[str]:
-    anchors = {anchor.casefold() for anchor in HTML_ANCHOR.findall(text)}
-    for heading in MARKDOWN_HEADING.findall(text):
-        label = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", heading)
-        label = re.sub(r"[^\w\s-]", "", label.casefold())
-        anchor = re.sub(r"[\s-]+", "-", label).strip("-")
-        if anchor:
-            anchors.add(anchor)
-    return anchors
-
-
-def _assert_badge_destinations(
-    badges: dict[str, re.Match[str]], text: str, readme_name: str
-) -> None:
-    import tomllib
-
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]["version"]
-    assert badges["marketplace"]["target"] == "CHANGELOG.md"
-    assert version in badges["marketplace"]["label"]
-    assert version in badges["marketplace"]["image"]
-    version_target = urlsplit(badges["version"]["target"])
-    assert version_target.scheme.casefold() == "https"
-    assert version_target.netloc.casefold() == "github.com"
-    assert version_target.path.rstrip("/").casefold() == (
-        "/dawn-zxj/origin-com-automation/releases/tag/v0.2.3"
-    )
-
-    gates_target = urlsplit(badges["release-gates"]["target"])
-    assert gates_target.scheme.casefold() == "https"
-    assert gates_target.netloc.casefold() == "github.com"
-    assert gates_target.path.rstrip("/").casefold() == (
-        "/dawn-zxj/origin-com-automation/actions/workflows/unit-tests.yml"
-    )
-
-    anchors = _document_anchors(text)
-    local_badge_anchors = {
-        "windows": "requirements",
-        "python": "requirements",
-        "codex-plugin": "installation",
-    }
-    for purpose, expected_anchor in local_badge_anchors.items():
-        local_target = urlsplit(badges[purpose]["target"])
-        assert local_target.scheme == ""
-        assert local_target.netloc == ""
-        assert local_target.path in {"", readme_name}
-        assert local_target.fragment.casefold() == expected_anchor
-        assert expected_anchor in anchors
-
-    origin_target = urlsplit(badges["origin-verified"]["target"])
-    assert origin_target.scheme == "" and origin_target.netloc == ""
-    assert origin_target.path.removeprefix("./") == "docs/VALIDATION-0.2.3.md"
-
-    license_target = urlsplit(badges["mit-license"]["target"])
-    assert license_target.scheme == "" and license_target.netloc == ""
-    assert license_target.path.removeprefix("./") == "LICENSE"
-
-
 def test_readmes_have_the_same_ordered_public_sections():
     assert ENGLISH.is_file()
     assert CHINESE.is_file()
@@ -177,12 +79,16 @@ def test_readmes_link_languages_show_the_logo_and_have_meaningful_badges():
     assert '<a href="README.md">English</a>' in chinese
     for readme_path, text in ((ENGLISH, english), (CHINESE, chinese)):
         assert "assets/origin-automation-logo.png" in text
-        badges_by_purpose = _badges_by_purpose(text)
-        badges = list(badges_by_purpose.values())
-        assert all(match["label"].strip() for match in badges)
-        assert all(match["image"].strip() for match in badges)
-        assert all(match["target"].strip() not in {"", "#"} for match in badges)
-        _assert_badge_destinations(badges_by_purpose, text, readme_path.name)
+        badges = list(CLICKABLE_BADGE.finditer(text))
+        assert len(badges) == 1
+        badge = badges[0]
+        assert badge["label"] == "Latest Release"
+        assert badge["target"] == "https://github.com/Dawn-zxj/origin-com-automation/releases/latest"
+        assert "github/v/release/Dawn-zxj/origin-com-automation" in badge["image"]
+        assert "/releases/tag/" not in text
+        for link in MARKDOWN_LINK.findall(text):
+            if link.startswith("#"):
+                assert link[1:] in HTML_ANCHOR.findall(text)
 
 
 def test_readmes_include_a_six_field_request_template_and_four_prompt_scenarios():
