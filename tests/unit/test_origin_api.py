@@ -667,7 +667,7 @@ def test_analysis_applies_explicit_row_range_filters_and_order():
     )
 
     assert result.success is True
-    assert app.get_data_calls[-1] == (1, 0, 3, -1, 2)
+    assert app.get_data_calls[-1] == (1, 0, 3, 1, 2)
     assert result.data["selection"]["rows_after_filter"] == 2
     assert result.data["selection"]["row_order"] == "reverse"
     assert result.data["result"]["x"] == [2.0]

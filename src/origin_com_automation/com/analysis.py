@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from itertools import zip_longest
 from typing import Any
 
 from ..contracts import Artifact, ResultEnvelope
@@ -19,14 +20,13 @@ from ..native.operations import (
     recalculate_operation,
 )
 from ..native.xfunctions import build_xfunction_plan, verified_native_analysis_methods
-from ..services.analysis import build_analysis_request, run_analysis_data
-from ..services.worksheets import table_from_com_value
+from ..services.analysis import Y_ONLY_METHODS, build_analysis_request, run_analysis_data
 from .constants import ORIGIN_ARRAY2D_NUMERIC
 from .project_support import (
     safe_call as _safe_call,
 )
 from .runtime import OriginRuntime, _owned_operation, _serialized_operation
-from .worksheet_io import _column_index, _resolve_worksheet
+from .worksheet_io import _column_index, _resolve_worksheet, _worksheet_table
 from .worksheet_support import is_missing_cell, worksheet_reference
 
 FILTER_OPERATORS: dict[str, Callable[[float, float], bool]] = {
@@ -57,6 +57,39 @@ def _normalize_analysis_filters(
             {"column": column, "operator": operator, "value": float(condition["value"])}
         )
     return normalized
+
+
+def _analysis_rows(
+    sheet: Any, start: int, end: int, x: int | None, y: int
+) -> list[tuple[Any, Any]]:
+    """Read adjacent X/Y together, or fetch two narrow ranges for distant columns."""
+    def read(first: int, last: int) -> list[list[Any]]:
+        raw = sheet.GetData(start, first, end, last, ORIGIN_ARRAY2D_NUMERIC)
+        return _worksheet_table(raw, single_column=first == last)
+
+    def column(index: int) -> list[Any]:
+        return [row[0] if row else None for row in read(index, index)]
+
+    if x is None:
+        return [(None, v) for v in column(y)]
+    if x == y:
+        return [(v, v) for v in column(y)]
+    if abs(x - y) == 1:
+        first = min(x, y)
+        rows = read(first, max(x, y))
+        return [
+            (row[x - first] if x - first < len(row) else None,
+             row[y - first] if y - first < len(row) else None)
+            for row in rows
+        ]
+    return list(zip_longest(column(x), column(y)))
+
+
+def _passes(value: Any, filters: list[dict[str, Any]]) -> bool:
+    return not is_missing_cell(value) and all(
+        FILTER_OPERATORS[condition["operator"]](float(value), condition["value"])
+        for condition in filters
+    )
 
 
 class AnalysisOperations(OriginRuntime):
@@ -392,17 +425,19 @@ class AnalysisOperations(OriginRuntime):
 
             return self._submit(execute_native, stage=f"native_analysis_{method}")
 
+        x_filters = [f for f in normalized_filters if f["column"] == "x"]
+        y_filters = [f for f in normalized_filters if f["column"] == "y"]
+        need_x = method not in Y_ONLY_METHODS or bool(x_filters)
+
         def collect_analysis_data() -> ResultEnvelope:
             try:
                 sheet = _resolve_worksheet(self._require_app(), worksheet_name)
-                x_index = _column_index(sheet, x_column)
+                x_index = _column_index(sheet, x_column) if need_x else None
                 y_index = _column_index(sheet, y_column)
             except LookupError as exc:
                 return ResultEnvelope.fail("ANALYSIS_COLUMN_NOT_FOUND", str(exc))
-            rows = table_from_com_value(
-                sheet.GetData(row_start, 0, row_end, -1, ORIGIN_ARRAY2D_NUMERIC)
-            )
-            return ResultEnvelope.ok({"rows": rows, "indices": (x_index, y_index)})
+            rows = _analysis_rows(sheet, row_start, row_end, x_index, y_index)
+            return ResultEnvelope.ok({"rows": rows})
 
         collected = self._submit(
             collect_analysis_data, retryable=True, stage="python_analysis_read"
@@ -411,7 +446,6 @@ class AnalysisOperations(OriginRuntime):
             return collected
         context = dict(collected.data)
         rows = context.pop("rows")
-        x_index, y_index = context.pop("indices")
         context.update(
             stage="python_analysis_compute",
             backend="python",
@@ -423,30 +457,49 @@ class AnalysisOperations(OriginRuntime):
         started = time.perf_counter()
         try:
             x_values, y_values = [], []
-            for row in reversed(rows) if row_order == "reverse" else rows:
-                if max(x_index, y_index) >= len(row):
-                    continue
-                x, y = row[x_index], row[y_index]
-                if is_missing_cell(x) or is_missing_cell(y):
-                    continue
-                values = {"x": float(x), "y": float(y)}
-                if all(
-                    FILTER_OPERATORS[condition["operator"]](
-                        values[condition["column"]], condition["value"]
-                    )
-                    for condition in normalized_filters
-                ):
-                    x_values.append(values["x"])
-                    y_values.append(values["y"])
+            row_indices: list[int] = []
+            included = 0
+            independent = method == "two_sample_ttest"
+            track_rows = request.options.get("return_row_indices") is True and not independent
+            indices = range(len(rows))
+            for index in reversed(indices) if row_order == "reverse" else indices:
+                x, y = rows[index]
+                use_x = need_x and _passes(x, x_filters)
+                use_y = _passes(y, y_filters)
+                if independent:
+                    # A filter on either group must not trim the other group.
+                    if use_x:
+                        x_values.append(float(x))
+                    if use_y:
+                        y_values.append(float(y))
+                    included += int(use_x or use_y)
+                elif use_y and (not need_x or use_x):
+                    if method not in Y_ONLY_METHODS:
+                        x_values.append(float(x))
+                    y_values.append(float(y))
+                    included += 1
+                    if track_rows:
+                        row_indices.append(row_start + index)
             context["selection"] = {
                 "row_start": row_start,
                 "row_end": row_end,
                 "row_order": row_order,
                 "filters": normalized_filters,
                 "rows_read": len(rows),
-                "rows_after_filter": len(x_values),
+                "rows_after_filter": included,
             }
             analysis = run_analysis_data(method, x_values, y_values, request.options)
+            if track_rows:
+                if method == "derivative":
+                    order = analysis["order"]
+                    stencil = analysis["derivative_method"]
+                    if stencil in {"backward", "central"}:
+                        row_indices = row_indices[order:]
+                    if stencil in {"forward", "central"}:
+                        row_indices = row_indices[:-order]
+                elif method == "peak_analysis":
+                    row_indices = [row_indices[i] for i in analysis["indices"]]
+                context["selection"]["row_indices"] = row_indices
         except Exception as exc:
             # Scientific backends can raise e.g. RuntimeError on failed convergence.
             return ResultEnvelope.fail(

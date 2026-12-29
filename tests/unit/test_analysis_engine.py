@@ -60,3 +60,31 @@ def test_smoothing_never_changes_requested_window_silently():
         run_analysis_data("smooth", [0, 1, 2, 3], [0, 1, 4, 9], {"window": 4})
     with pytest.raises(ValueError, match="sample count"):
         run_analysis_data("smooth", [0, 1, 2], [0, 1, 4], {"window": 5})
+
+@pytest.mark.parametrize(("xs", "expected"), [([0, 1, 3], 2), ([3, 1, 0], 2)])
+def test_central_difference_on_uneven_grid(xs, expected):
+    result = run_analysis_data(
+        "derivative", xs, [x*x for x in xs], {"derivative_method": "central"}
+    )
+    assert result["x"] == [1.0]
+    assert result["derivative"] == pytest.approx([expected])
+
+
+@pytest.mark.parametrize(("method", "x", "y", "options"), [
+    ("derivative", [0, 1, 0], [1, 2, 3], {"derivative_method": "central"}),
+    ("derivative", [0, 1, 0], [1, 2, 3], {}),
+    ("correlation", [1, 2, 3], [4, 4, 4], {}),
+    ("linear_fit", [1, 1, 1], [4, 5, 6], {}),
+    ("polynomial_fit", [1, 1, 2, 2], [4, 5, 6, 7], {"degree": 2}),
+    ("one_sample_ttest", [], [2], {}),
+    ("paired_ttest", [1, 2, 3], [1, 2, 3], {}),
+])
+def test_invalid_analysis_results_are_rejected(method, x, y, options):
+    with pytest.raises(ValueError):
+        run_analysis_data(method, x, y, options)
+
+
+def test_welch_ttest_allows_unequal_samples():
+    result = run_analysis_data("two_sample_ttest", [1, 2, 3], [4, 5, 6, 1, 2])
+    assert result["p_value"] == pytest.approx(0.19398661790956767)
+    assert result["sample_sizes"] == [3, 5]
