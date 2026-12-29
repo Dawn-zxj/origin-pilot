@@ -13,12 +13,14 @@ class ProjectObjectError(ValueError):
 
 
 def _project_path(value: str) -> str:
-    normalized = "/" + str(PurePosixPath("/" + value.strip().lstrip("/"))).lstrip("/")
+    normalized = "/" + str(
+        PurePosixPath("/" + value.strip().replace("\\", "/").lstrip("/"))
+    ).lstrip("/")
     if normalized == "/.":
         normalized = "/"
     if any(part in {".", ".."} for part in PurePosixPath(normalized).parts):
         raise ProjectObjectError("project path traversal is not allowed")
-    if any(token in normalized for token in ('"', ";", "\n", "\r", "{" , "}")):
+    if any(token in normalized for token in ('"', ";", "\n", "\r", "{", "}")):
         raise ProjectObjectError("project path contains unsafe characters")
     return normalized
 
@@ -52,8 +54,10 @@ def build_folder_plan(
         if not destination:
             raise ProjectObjectError(f"folder {normalized_action} requires destination")
         normalized_destination = _project_path(destination)
-        if normalized_destination == source:
-            raise ProjectObjectError("folder destination must differ from source")
+        if normalized_destination == "/" or normalized_destination.casefold() == source.casefold():
+            raise ProjectObjectError("folder destination must name a different folder")
+        if normalized_destination.casefold().startswith(source.casefold() + "/"):
+            raise ProjectObjectError("folder destination cannot be inside the source folder")
     elif destination is not None:
         raise ProjectObjectError(f"folder {normalized_action} does not accept destination")
     if normalized_action == "delete" and nonempty and not confirm_recursive:
@@ -117,4 +121,3 @@ def build_note_plan(
         path=resolved,
         overwrite=overwrite,
     )
-

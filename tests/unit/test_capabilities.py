@@ -26,3 +26,13 @@ def test_capabilities_expose_verified_editable_native_defaults():
     assert report["analysis.native_default_fitlr"]["status"] == "verified"
     assert report["analysis.python_explicit"]["status"] == "verified"
     assert "non-recalculating" in report["analysis.python_explicit"]["notes"]
+
+
+def test_legacy_and_current_version_gates_agree():
+    for version in ["9.8.0.200", "OriginPro 2021 (9.8.0.200)", None]:
+        report = capability_report(version)
+        for key in ("image.import", "image.export_convert", "graph.export_svg"):
+            assert report[key]["status"] == "unsupported"
+            assert report[key]["version_gate_applied"]
+    assert capability_report("9.85")["image.import"]["status"] == "verified"
+    assert capability_report("10.1.0.178")["graph.apply_template"]["status"] == "unsupported"

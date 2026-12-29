@@ -28,19 +28,21 @@ def normalize_cell(value: Any) -> Any:
 
 
 def column_profile(values: Iterable[Any]) -> dict[str, int]:
-    normalized = [normalize_cell(value) for value in values]
-    numeric_count = sum(
-        isinstance(value, (int, float)) and not isinstance(value, bool)
-        for value in normalized
-        if value is not None
-    )
-    text_count = sum(isinstance(value, str) for value in normalized if value is not None)
-    non_empty_count = sum(value is not None for value in normalized)
+    numeric = text = missing = non_empty = 0
+    for value in values:
+        if is_missing_cell(value):
+            missing += 1
+            continue
+        non_empty += 1
+        if isinstance(value, str):
+            text += 1
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            numeric += 1
     return {
-        "non_empty_count": non_empty_count,
-        "numeric_count": numeric_count,
-        "text_count": text_count,
-        "missing_count": len(normalized) - non_empty_count,
+        "non_empty_count": non_empty,
+        "numeric_count": numeric,
+        "text_count": text,
+        "missing_count": missing,
     }
 
 
@@ -51,11 +53,6 @@ def column_data_format(values: Iterable[Any]) -> int:
     if profile["text_count"]:
         return ORIGIN_DATA_FORMAT_TEXT
     return ORIGIN_DATA_FORMAT_NUMERIC
-
-
-def rectangular_values(values: list[list[Any]]) -> tuple[list[list[Any]], int]:
-    width = max((len(row) for row in values), default=0)
-    return [list(row) + [None] * (width - len(row)) for row in values], width
 
 
 def cells_equal(expected: Any, actual: Any) -> bool:
@@ -69,8 +66,11 @@ def cells_equal(expected: Any, actual: Any) -> bool:
         and isinstance(actual, (int, float))
         and not isinstance(actual, bool)
     ):
-        return math.isclose(float(expected), float(actual), rel_tol=1e-12, abs_tol=1e-12)
-    return str(expected) == str(actual)
+        # An absolute 1e-12 tolerance turns sub-pA currents into false zeroes.
+        if isinstance(expected, int) or isinstance(actual, int):
+            return expected == actual
+        return math.isclose(expected, actual, rel_tol=1e-12)
+    return type(expected) is type(actual) and expected == actual
 
 
 def matrix_mismatches(
@@ -79,12 +79,9 @@ def matrix_mismatches(
     mismatches: list[dict[str, Any]] = []
     for row_index, row in enumerate(expected):
         for column_index, expected_value in enumerate(row):
-            actual_value = (
-                actual[row_index][column_index]
-                if row_index < len(actual) and column_index < len(actual[row_index])
-                else None
-            )
-            if not cells_equal(expected_value, actual_value):
+            present = row_index < len(actual) and column_index < len(actual[row_index])
+            actual_value = actual[row_index][column_index] if present else None
+            if not present or not cells_equal(expected_value, actual_value):
                 mismatches.append(
                     {
                         "row_offset": row_index,
@@ -104,37 +101,3 @@ def worksheet_reference(identifier: str) -> str:
         if len(parts) == 3:
             return f"[{parts[1]}]{parts[2]}"
     return identifier
-
-
-def coerce_delimited_cell(value: str) -> Any:
-    text = value.strip()
-    if text == "":
-        return None
-    try:
-        return int(text)
-    except ValueError:
-        try:
-            return float(text)
-        except ValueError:
-            return value
-
-
-def split_header(
-    rows: list[list[Any]], has_header: bool | None
-) -> tuple[list[str] | None, list[list[Any]]]:
-    detected = has_header
-    if detected is None:
-        detected = False
-        if len(rows) >= 2:
-            first = rows[0]
-            second = rows[1]
-            first_has_text = any(isinstance(value, str) and value.strip() for value in first)
-            second_values = [value for value in second if value is not None]
-            second_is_numeric = bool(second_values) and all(
-                isinstance(value, (int, float)) and not isinstance(value, bool)
-                for value in second_values
-            )
-            detected = first_has_text and second_is_numeric
-    if not detected or not rows:
-        return None, rows
-    return ["" if value is None else str(value) for value in rows[0]], rows[1:]

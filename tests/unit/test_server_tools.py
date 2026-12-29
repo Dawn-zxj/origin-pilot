@@ -797,3 +797,68 @@ def test_analysis_schema_rejects_unknown_options_and_preserves_selection():
         "create_operation": True,
         "recalculate_mode": "auto",
     }
+
+
+def test_mcp_batch_blocks_cross_item_overwrite_before_origin(tmp_path):
+    controller = FakeController()
+    server = create_server(controller=controller)
+    source = tmp_path / "input.csv"
+    source.write_text("x,y\n1,2\n")
+    spec = {
+        "route": "data_to_project",
+        "input": {"path": str(source), "worksheet_ref": "Book"},
+        "outputs": {"project_path": str(tmp_path / "out.opju"), "overwrite": "replace"},
+    }
+    plan = asyncio.run(server.call_tool("origin_plan_figure", {"spec": spec}))[1]["data"]
+    result = asyncio.run(server.call_tool("origin_submit_batch", {
+        "specs": [spec, spec],
+        "plan_digests": [plan["digest"], plan["digest"]],
+    }))[1]
+    assert result["error_code"] == "BATCH_PREFLIGHT_BLOCKED"
+    assert result["data"]["index"] == 1
+    assert controller.calls == []
+
+
+def test_mcp_figure_failure_propagates_to_task_status(tmp_path):
+    source = tmp_path / "input.csv"
+    source.write_text("x,y\n1,2\n")
+    spec = {
+        "route": "data_to_project",
+        "input": {"path": str(source), "worksheet_ref": "Book", "source_mode": "snapshot"},
+        "outputs": {"project_path": str(tmp_path / "out.opju")},
+    }
+    controller = FakeController()
+    server = create_server(controller=controller)
+
+    async def submit():
+        plan = (await server.call_tool("origin_plan_figure", {"spec": spec}))[1]["data"]
+        queued = (await server.call_tool("origin_execute_figure", {
+            "spec": spec, "plan_digest": plan["digest"]
+        }))[1]["data"]
+        for _ in range(100):
+            result = await server.call_tool("origin_task_status", {"task_id": queued["task_id"]})
+            status = result[1]["data"]
+            if status["state"] not in {"queued", "running"}:
+                return status
+            await asyncio.sleep(0.01)
+        pytest.fail("workflow did not finish")
+
+    status = asyncio.run(submit())
+    assert status["state"] == "failed"
+    assert status["error_code"] == "FIGURE_INPUT_REF_UNCONFIRMED"
+    assert status["completed_stages"] == ["preflight", "start", "shutdown"]
+    assert [name for name, _ in controller.calls] == ["start", "import_data", "shutdown"]
+
+
+def test_analysis_mode_infers_recalculation_for_non_live_results():
+    from origin_com_automation.mcp.schemas import AnalysisOptions
+    from origin_com_automation.workflows.figurespec import FigureAnalysis
+
+    for mode in [{"create_operation": False}, {"backend": "python"}]:
+        options = AnalysisOptions.model_validate(mode)
+        item = FigureAnalysis.model_validate({
+            "id": "fit", "worksheet_ref": "[Book]Sheet1", "method": "linear_fit",
+            "x_column": 0, "y_column": 1, **mode,
+        })
+        assert not options.create_operation and not item.create_operation
+        assert options.recalculate_mode == item.recalculate_mode == "none"

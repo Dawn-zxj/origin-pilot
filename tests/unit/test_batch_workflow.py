@@ -41,3 +41,26 @@ def test_batch_execution_is_serial_and_honors_stop_policy(tmp_path):
     assert calls == ["a.csv", "b.csv"]
     assert result["completed"] == 2
     assert result["stopped_early"] is True
+
+
+def test_batch_continue_preserves_first_failure_and_validates_planned_inputs(tmp_path):
+    files = [tmp_path / f"item{i}.csv" for i in range(3)]
+    for file in files:
+        file.write_text("a,b\n1,2\n")
+    output = tmp_path / "out"
+    plan = build_batch_plan(files=list(map(str, files)), output_root=str(output))
+    assert not output.exists()
+    files[0].write_text("changed")
+
+    def execute(item):
+        if item.index == 2:
+            raise ValueError("a controller exception")
+        return {"success": True}
+
+    result = execute_batch(plan, execute, on_error="continue")
+    assert not result["success"]
+    assert result["error_code"] == "BATCH_INPUT_CHANGED"
+    assert result["completed"] == 3
+    assert result["results"][1]["result"]["error_message"] == "a controller exception"
+    assert result["results"][2]["result"]["success"]
+    assert not result["stopped_early"]

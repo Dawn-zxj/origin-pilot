@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0 — Unreleased
+
+- Split the Origin controller into adapters for one shared STA session. Cancel stale queued
+  writes, release the session on the worker, and run file parsing and SciPy outside COM calls.
+- Port the [Origin 2021 compatibility patch](https://github.com/Monika-shipship/origin-com-automation/commit/9165e590bcd41d52b4f85c4d2059535bbb938b2b)
+  by TIANYI WU and extend readback for worksheet patches, matrix offsets, native analysis,
+  legacy project objects, graph layouts and exports.
+- Resolve imported worksheet references in FigureSpec, verify saved outputs after reopening,
+  and report unsupported template actions explicitly. Preserve the 45-tool MCP interface.
+- Add a [local setup and verification guide](docs/REFACTOR-0.5.0.md) and an installed-server
+  smoke test via the plugin's stdio transport.
+
 ## Release policy
 
 `0.2.3` is the current stable line. Versions `0.3.0`, `0.3.1`, and `0.4.0` were local workflow

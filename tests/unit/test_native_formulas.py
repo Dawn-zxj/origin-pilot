@@ -367,3 +367,31 @@ def test_native_calculated_column_requires_same_source_and_destination():
 
     assert result.success is False
     assert result.error_code == "NATIVE_CALCULATED_COLUMN_REQUIRES_SAME_WORKSHEET"
+
+
+def test_invalid_calculated_column_range_leaves_sheet_unchanged():
+    app = TransformApp()
+    result = owned_controller(app).transform_worksheet(
+        source_ref="[Book1]Data",
+        destination_ref="[Book1]Data",
+        action="calculated_column",
+        options={"name": "product", "left": "A", "operator": "multiply", "right": "B", "row_start": 2, "row_end": 1},
+    )
+    assert not result.success
+    assert app.sheet.Cols == 2
+    assert not app.scripts
+
+
+def test_formula_readback_retains_every_value_from_flat_com_vector():
+    app = FormulaApp()
+    app.sheet.Columns.Item(2).GetData = lambda *args: tuple(row[2] for row in app.sheet.data)
+    result = owned_controller(app).set_column_formula(
+        worksheet_ref="[Book1]Data",
+        column="C",
+        formula="col(A)*col(B)",
+        before_script="double scale=1;",
+        row_start=0,
+        row_end=2,
+    )
+    assert result.success
+    assert result.data["value_readback"] == [10.0, 40.0, 90.0]

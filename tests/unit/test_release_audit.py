@@ -87,7 +87,7 @@ def test_release_audit_detects_manifest_package_version_drift(tmp_path: Path):
     assert any(item["code"] == "version_mismatch" for item in report["errors"])
 
 
-def test_v023_release_metadata_and_brand_assets_are_consistent():
+def test_release_metadata_and_brand_assets_are_consistent():
     root = Path(__file__).resolve().parents[2]
     manifest = json.loads((root / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
     package = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
@@ -109,9 +109,8 @@ def test_v023_release_metadata_and_brand_assets_are_consistent():
     )
     interface = manifest["interface"]
 
-    assert manifest["version"].startswith("0.2.3+")
-    assert package["project"]["version"] == "0.2.3"
-    assert runtime_version == "0.2.3"
+    assert manifest["version"].split("+", 1)[0] == package["project"]["version"] == runtime_version
+    assert re.fullmatch(r"\d+\.\d+\.\d+", runtime_version)
     assert interface.get("brandColor") == "#DF5B3F"
     assert interface.get("composerIcon") == "./assets/origin-automation-composer.png"
     assert interface.get("logo") == "./assets/origin-automation-logo.png"

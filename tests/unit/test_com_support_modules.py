@@ -23,7 +23,10 @@ def test_worksheet_support_preserves_mixed_values_and_write_verification():
         "missing_count": 1,
     }
     assert worksheet_support.column_data_format(values) == 9
-    assert worksheet_support.rectangular_values([[1], [2, 3]]) == ([[1, None], [2, 3]], 2)
+    assert not worksheet_support.cells_equal(3.1e-15, 0.0)
+    assert not worksheet_support.cells_equal("100", 100)
+    assert not worksheet_support.cells_equal(2**53 + 1, float(2**53))
+    assert worksheet_support.matrix_mismatches([[None]], [])
     assert worksheet_support.matrix_mismatches([[1.0]], [[1.0 + 1e-14]]) == []
 
 

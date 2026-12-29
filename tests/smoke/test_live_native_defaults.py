@@ -159,8 +159,8 @@ def test_live_linked_formula_and_native_fit_persist(tmp_path):
         fitted = controller.run_analysis(
             worksheet_name=worksheet_ref,
             method="linear_fit",
-            x_column="A",
-            y_column="B",
+            x_column=0,
+            y_column=1,
         )
         assert fitted.success, fitted.to_dict()
         assert fitted.data["backend"] == "origin_native"

@@ -64,3 +64,39 @@ def test_task_manager_retention_is_bounded():
     assert manager.task_count <= 2
     manager.shutdown()
 
+
+
+def test_failed_result_is_not_success_even_after_shutdown():
+    manager = TaskManager()
+
+    def fail(context):
+        context.stage("input", mutation=True)
+        context.stage("plot", mutation=True)
+        context.stage("shutdown", mutation=True)
+        return {
+            "success": False, "error_code": "PLOT_FAILED", "error_message": "bad plot",
+            "completed_stages": ["input", "shutdown"],
+        }
+
+    state = wait_terminal(manager, manager.submit("failed", fail))
+    manager.shutdown()
+    assert state["state"] == "failed"
+    assert state["error_code"] == "PLOT_FAILED"
+    assert state["error_message"] == "bad plot"
+    assert state["completed_stages"] == ["input", "shutdown"]
+    assert not state["mutation_active"]
+
+
+def test_running_tasks_do_not_evict_last_result():
+    manager = TaskManager(max_results=1)
+    release = threading.Event()
+    first = manager.submit("first", lambda context: {"success": True})
+    wait_terminal(manager, first)
+    manager.submit("blocking", lambda context: release.wait(2))
+    queued = manager.submit("queued", lambda context: {})
+    assert manager.status(first)["state"] == "succeeded"
+    assert manager.cancel(queued)["state"] == "cancelled"
+    assert manager.status(queued)["state"] == "cancelled"
+    release.set()
+    manager.shutdown()
+    assert manager.task_count == 1

@@ -29,7 +29,7 @@ Unknown arguments are rejected. Unless a tool says otherwise, results use a comm
 | `origin_save_and_replace_source` | Replace a protected source only after dual confirmation, expected-hash checks, candidate reopen validation, and optional backup. |
 | `origin_list_objects` | List pages, layers, worksheet columns, and plot sources with reusable stable refs. |
 | `origin_close_project` | Close the current project by opening a blank project; refuse unsaved changes by default. |
-| `origin_recover_session` | Retire a timed-out controller and provide a fresh control surface without queueing on the blocked STA worker. |
+| `origin_recover_session` | In the same MCP process, retire a timed-out controller and provide a fresh control surface without queueing on the blocked STA worker. |
 | `origin_shutdown` | Exit only a plugin-owned instance, or detach from a user-owned session. |
 
 ## Worksheet Data And Connections
@@ -41,7 +41,7 @@ Unknown arguments are rejected. Unless a tool says otherwise, results use a comm
 | `origin_set_column_formula` | Set and verify an editable Origin `F(x)` formula, optional Before Formula Script, row range, and recalculation mode. |
 | `origin_manage_connector` | Create, inspect, refresh, or explicitly disconnect a local CSV/Excel Data Connector. |
 | `origin_read_worksheet` | Read a 0-based rectangle as auto, numeric, string, variant, or categorical-label values. |
-| `origin_write_worksheet` | Write a rectangular mixed-value array and verify exact readback. |
+| `origin_write_worksheet` | Write a rectangular patch. Read back the patch and preserved cells in affected columns. |
 
 ## Native Project Objects
 
@@ -71,7 +71,7 @@ Unknown arguments are rejected. Unless a tool says otherwise, results use a comm
 | `origin_create_plot` | Create a typed graph from one X column, one or more Y columns, and an optional label column. |
 | `origin_create_graph` | Create a catalog graph from explicit named roles; unverified graph types require opt-in. |
 | `origin_manage_graph_layout` | Add layers, build grids/insets/dual-Y layouts, link axes, merge graphs, or extract layers. |
-| `origin_apply_graph_template` | Apply one digest-locked graph template after layer compatibility checks. |
+| `origin_apply_graph_template` | Validate the template and layer count. Applying OTP to an existing graph is unsupported and executes no command. |
 | `origin_view_graph` | Export a temporary preview and return the PNG plus pixel QA metrics. |
 | `origin_configure_graph` | Configure axes, data binding, categorical markers, legends, and supported styling in one pass. |
 | `origin_export_graph` | Export a named graph with an explicit `skip`, `rename`, or `replace` policy and validate the artifact. |

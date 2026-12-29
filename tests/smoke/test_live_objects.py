@@ -91,6 +91,15 @@ def test_live_connector_matrix_image_note_and_folder_persist(tmp_path):
             [3.0, 4.0],
         ]
 
+        patch = [[12, 13, 14], [21, 22, 23]]
+        offset = controller.manage_matrix(
+            action="write", matrix_ref=matrix_ref, row=3, column=4, values=patch
+        )
+        assert offset.success, offset.to_dict()
+        full = controller.manage_matrix(action="read", matrix_ref=matrix_ref)
+        assert full.success, full.to_dict()
+        assert [row[4:7] for row in full.data["values"][3:5]] == patch
+
         image_source = tmp_path / "source.png"
         Image.new("RGB", (16, 12), "red").save(image_source)
         image = controller.manage_image(action="create", image_ref="LiveImage")
@@ -135,6 +144,7 @@ def test_live_connector_matrix_image_note_and_folder_persist(tmp_path):
             [1.0, 2.0],
             [3.0, 4.0],
         ]
+        assert [row[4:7] for row in matrix_data.data["values"][3:5]] == patch
         image_info = reopened.manage_image(action="info", image_ref=image_ref)
         assert image_info.success, image_info.to_dict()
         assert image_info.data["width"] == 16
@@ -146,5 +156,67 @@ def test_live_connector_matrix_image_note_and_folder_persist(tmp_path):
         assert "/Analysis/Fits" in folders.data["children"]
     finally:
         stopped = reopened.shutdown()
+        assert stopped.success, stopped.to_dict()
+    assert_owned_exit(before)
+
+@pytest.mark.smoke
+@pytest.mark.integration
+def test_live_compatibility_workflow(tmp_path):
+    before = require_live_origin()
+    controller = OriginController()
+    try:
+        started = controller.start(progid="Origin.Application", visible=False, attach=False)
+        assert started.success, started.to_dict()
+        note = controller.manage_note(action="create", note_ref="LiveNote", text="verified summary")
+        assert note.success, note.to_dict()
+        note_ref = note.data["note_ref"]
+        folder = controller.manage_project_folder(action="create", path="/Analysis/Fits")
+        assert folder.success, folder.to_dict()
+        exported = controller.manage_note(
+            action="export", note_ref=note_ref, path=str(tmp_path / "export.txt")
+        )
+        assert exported.success, exported.to_dict()
+        assert b"verified summary" in (tmp_path / "export.txt").read_bytes().replace(b"\x00", b"")
+        deleted = controller.manage_note(action="delete", note_ref=note_ref)
+        assert deleted.success, deleted.to_dict()
+        moved = controller.manage_project_folder(
+            action="move", path="/Analysis/Fits", destination="/Fits"
+        )
+        assert moved.success, moved.to_dict()
+        deleted = controller.manage_project_folder(action="delete", path="/Fits")
+        assert deleted.success, deleted.to_dict()
+
+        source = tmp_path / "integrity.csv"
+        source.write_text("Time,Signal,Label\n0,10,A\n1,20,B\n2,30,C\n3,40,D\n", encoding="ascii")
+        imported = controller.import_data(
+            file_path=str(source), worksheet_name="Data", has_header=True, source_mode="snapshot"
+        )
+        assert imported.success, imported.to_dict()
+        ref = imported.data["worksheet_ref"]
+        result = controller.write_worksheet(ref, [[100], [200]], row=0, column=1)
+        assert result.success and result.data["surrounding_readback_verified"], result.to_dict()
+        read = controller.read_worksheet(ref, r1=0, c1=1, r2=3, c2=1)
+        assert read.success, read.to_dict()
+        assert read.data["values"] == [[100], [200], [30], [40]]
+        analysis = controller.run_analysis(
+            worksheet_name=ref, method="interpolation", x_column=0, y_column=1,
+            options={"backend": "python", "interpolation_kind": "cubic", "interpolation_points": [1, 2]},
+        )
+        assert analysis.success, analysis.to_dict()
+        assert analysis.data["result"]["interpolated"] == pytest.approx([200, 30])
+        target = tmp_path / "numeric.csv"
+        target.write_text("X,Y\n0,0\n1,1\n", encoding="ascii")
+        dest = controller.import_data(
+            file_path=str(target), worksheet_name="Numeric", has_header=True, source_mode="snapshot"
+        )
+        assert dest.success, dest.to_dict()
+        transposed = controller.transform_worksheet(
+            source_ref=ref, destination_ref=dest.data["worksheet_ref"], action="transpose"
+        )
+        assert transposed.success, transposed.to_dict()
+        assert transposed.data["actual_dimensions"] == [3, 5]
+        assert transposed.data["formats_verified"]
+    finally:
+        stopped = controller.shutdown()
         assert stopped.success, stopped.to_dict()
     assert_owned_exit(before)

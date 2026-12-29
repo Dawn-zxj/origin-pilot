@@ -23,29 +23,129 @@ class GraphType:
 
 
 GRAPH_TYPES = (
-    GraphType("scatter", "2d", ("x", "y"), ("label", "worksheet"), "worksheet", 201, None, "verified"),
+    GraphType(
+        "scatter", "2d", ("x", "y"), ("label", "worksheet"), "worksheet", 201, None, "verified"
+    ),
     GraphType("line", "2d", ("x", "y"), ("worksheet",), "worksheet", 200, None, "verified"),
-    GraphType("line_symbol", "2d", ("x", "y"), ("label", "worksheet"), "worksheet", 202, None, "verified"),
+    GraphType(
+        "line_symbol", "2d", ("x", "y"), ("label", "worksheet"), "worksheet", 202, None, "verified"
+    ),
     GraphType("bar", "2d", ("x", "y"), ("worksheet",), "worksheet", 203, None, "verified"),
-    GraphType("area", "2d", ("x", "y"), ("worksheet",), "worksheet", None, "Area", "supported_unverified"),
-    GraphType("histogram", "statistical", ("y",), ("worksheet",), "worksheet", 219, None, "supported_unverified"),
-    GraphType("box", "statistical", ("y",), ("group", "worksheet"), "worksheet", None, "Box", "supported_unverified"),
-    GraphType("violin", "statistical", ("y",), ("group", "worksheet"), "worksheet", None, "Violin", "supported_unverified"),
-    GraphType("probability", "statistical", ("y",), ("worksheet",), "worksheet", None, "Probability", "supported_unverified"),
-    GraphType("polar", "polar", ("angle", "radius"), ("worksheet",), "worksheet", 225, None, "supported_unverified"),
-    GraphType("ternary", "ternary", ("a", "b", "c"), ("worksheet",), "worksheet", None, "Ternary", "supported_unverified"),
-    GraphType("vector", "2d", ("x", "y", "u", "v"), ("worksheet",), "worksheet", None, "Vector", "supported_unverified"),
-    GraphType("bubble", "2d", ("x", "y", "size"), ("color", "worksheet"), "worksheet", None, "Bubble", "supported_unverified"),
-    GraphType("contour", "matrix", ("z",), (), "matrix", 226, None, "supported_unverified"),
-    GraphType("heatmap", "matrix", ("z",), (), "matrix", 105, None, "supported_unverified"),
-    GraphType("surface_3d", "3d", ("z",), (), "matrix", 103, None, "supported_unverified"),
-    GraphType("scatter_3d", "3d", ("x", "y", "z"), ("worksheet",), "worksheet", 101, None, "supported_unverified"),
-    GraphType("waterfall_3d", "3d", ("x", "y", "z"), ("worksheet",), "worksheet", None, "Waterfall", "supported_unverified"),
+    GraphType(
+        "area", "2d", ("x", "y"), ("worksheet",), "worksheet", None, "Area", "supported_unverified"
+    ),
+    GraphType(
+        "histogram",
+        "statistical",
+        ("y",),
+        ("worksheet",),
+        "worksheet",
+        219,
+        "hist",
+        "supported_unverified",
+    ),
+    GraphType(
+        "box",
+        "statistical",
+        ("y",),
+        ("group", "worksheet"),
+        "worksheet",
+        None,
+        "Box",
+        "supported_unverified",
+    ),
+    GraphType(
+        "violin",
+        "statistical",
+        ("y",),
+        ("group", "worksheet"),
+        "worksheet",
+        None,
+        "Violin",
+        "supported_unverified",
+    ),
+    GraphType(
+        "probability",
+        "statistical",
+        ("y",),
+        ("worksheet",),
+        "worksheet",
+        None,
+        "Probability",
+        "supported_unverified",
+    ),
+    GraphType(
+        "polar",
+        "polar",
+        ("angle", "radius"),
+        ("worksheet",),
+        "worksheet",
+        192,
+        "Polar",
+        "supported_unverified",
+    ),
+    GraphType(
+        "ternary",
+        "ternary",
+        ("a", "b", "c"),
+        ("worksheet",),
+        "worksheet",
+        245,
+        "Ternary",
+        "supported_unverified",
+    ),
+    GraphType(
+        "vector",
+        "2d",
+        ("x", "y", "u", "v"),
+        ("worksheet",),
+        "worksheet",
+        None,
+        "Vector",
+        "supported_unverified",
+    ),
+    GraphType(
+        "bubble",
+        "2d",
+        ("x", "y", "size"),
+        ("color", "worksheet"),
+        "worksheet",
+        None,
+        "Bubble",
+        "supported_unverified",
+    ),
+    GraphType("contour", "matrix", ("z",), (), "matrix", 226, "contour", "supported_unverified"),
+    GraphType("heatmap", "matrix", ("z",), (), "matrix", 105, "heatmap", "supported_unverified"),
+    GraphType("surface_3d", "3d", ("z",), (), "matrix", 103, "glmesh", "supported_unverified"),
+    GraphType(
+        "scatter_3d",
+        "3d",
+        ("x", "y", "z"),
+        ("worksheet",),
+        "worksheet",
+        240,
+        "gl3d",
+        "supported_unverified",
+    ),
+    GraphType(
+        "waterfall_3d",
+        "3d",
+        ("x", "y", "z"),
+        ("worksheet",),
+        "worksheet",
+        None,
+        "Waterfall",
+        "supported_unverified",
+    ),
 )
 
 
 def graph_catalog(*, family: str | None = None) -> dict[str, dict[str, Any]]:
-    selected = GRAPH_TYPES if family is None else tuple(item for item in GRAPH_TYPES if item.family == family)
+    selected = (
+        GRAPH_TYPES
+        if family is None
+        else tuple(item for item in GRAPH_TYPES if item.family == family)
+    )
     return {
         item.graph_id: {
             **asdict(item),

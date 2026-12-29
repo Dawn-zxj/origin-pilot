@@ -14,6 +14,8 @@
 </p>
 <p align="center"><a href="README.md">English</a> | <strong>简体中文</strong></p>
 
+> **本地预览版 0.5.0+refactor.1** · [安装方式、实机验证和已知限制](docs/REFACTOR-0.5.0.md)。下文的公开发布链接仍指向稳定版 0.2.3。
+
 <!-- section:what-it-does -->
 ## 它能做什么
 
@@ -29,7 +31,7 @@ Origin COM Automation 让 Codex 在后台操作 Origin，同时尽量让结果�
 - 用 Origin `F(x)` 创建可编辑的计算列。
 - 把已验证的 Origin 原生线性拟合保存为可重算的 Analysis Operation；其他方法只有在明确选择、
   清楚标注的兼容路线中才会运行。
-- 创建和修改图形，包括数据系列、坐标轴、图例、布局、模板和导出设置。
+- 创建和修改图形，包括数据系列、坐标轴、图例、布局和导出设置。可列出 OTP/OTPU 模板，暂不支持把模板套用到已有图形。
 - 读取和修改工作表、矩阵、Image Page、Notes 和 Project Explorer 文件夹。
 - 另存 OPJU，导出 PNG/TIFF/PDF/SVG，预览图形，并核验绑定关系和实际文件。
 

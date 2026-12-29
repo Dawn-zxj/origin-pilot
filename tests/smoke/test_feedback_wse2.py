@@ -9,13 +9,9 @@ import time
 import psutil
 import pytest
 
-from origin_com_automation.com.origin_api import (
-    OriginController,
-    _collection_items,
-    _resolve_graph_layer,
-    _safe_attr,
-    is_origin_process_name,
-)
+from origin_com_automation.com.origin_api import OriginController, is_origin_process_name
+from origin_com_automation.com.project_support import collection_items as _collection_items, safe_attr as _safe_attr
+from origin_com_automation.com.graph_support import resolve_graph_layer as _resolve_graph_layer
 
 
 EXPECTED_CATEGORIES = {
@@ -262,6 +258,8 @@ def _assert_marker_colors(path: Path) -> None:
 @pytest.mark.smoke
 @pytest.mark.integration
 def test_wse2_feedback_project_end_to_end(tmp_path):
+    if os.getenv("ORIGIN_LIVE_SMOKE") != "1":
+        pytest.skip("set ORIGIN_LIVE_SMOKE=1 to activate Origin COM")
     source_value = os.getenv("ORIGIN_FEEDBACK_PROJECT")
     if not source_value:
         pytest.skip("set ORIGIN_FEEDBACK_PROJECT to the WSe2 feedback OPJU")

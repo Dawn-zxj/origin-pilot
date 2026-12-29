@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-import origin_com_automation.com.origin_api as origin_api
+import origin_com_automation.com.projects as origin_api
 from origin_com_automation.com.origin_api import OriginController
 
 
@@ -325,7 +325,7 @@ def test_shutdown_fails_when_the_confirmed_owned_pid_does_not_exit():
     assert app.exit_calls == 0
     assert app.execute_scripts[-2:] == [
         "doc -s;",
-        "def timerproc { exit; } timer 1;",
+        "def timerproc { exit; } timer 3;",
     ]
     assert result.success is False
     assert result.error_code == "SHUTDOWN_UNCONFIRMED"

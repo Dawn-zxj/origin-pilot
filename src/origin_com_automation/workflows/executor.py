@@ -1,16 +1,51 @@
-"""Fail-fast FigureSpec executor over public controller methods."""
+"""Execute each FigureSpec as a single owned Origin session."""
 
 from __future__ import annotations
 
-from typing import Any
+from contextlib import nullcontext
+from typing import Any, Callable
 
+from ..com.worksheet_support import is_missing_cell
 from ..contracts import ResultEnvelope
+from ..graphs.preview import inspect_png
+from ..native.formulas import column_index
 from ..utils.runtime import controller_origin_version
-from .figurespec import FigureSpec, compile_figure_spec, figure_spec_digest
+from .figurespec import FigureSpec, compile_figure_spec
 
 
 class FigureExecutionError(RuntimeError):
     code = "FIGURE_EXECUTION_FAILED"
+
+
+class _StageFailure(Exception):
+    def __init__(self, code: str, message: str, data: Any = None):
+        super().__init__(message)
+        self.code = code
+        self.data = data
+
+
+def _check_rows(values: list[list[Any]], spec: FigureSpec) -> dict[str, Any]:
+    rows = [row for row in values if any(not is_missing_cell(value) for value in row)]
+    qa = {"rows": len(rows), "minimum_rows": spec.qa.minimum_rows}
+    if len(rows) < spec.qa.minimum_rows:
+        raise _StageFailure("FIGURE_QA_FAILED", "Not enough populated worksheet rows", qa)
+    for column in spec.qa.critical_columns:
+        key = column.strip().upper()
+        index = int(key) if key.isdecimal() else column_index(key)
+        if not any(index < len(row) and not is_missing_cell(row[index]) for row in rows):
+            raise _StageFailure("FIGURE_QA_FAILED", f"Missing or empty column: {column}", qa)
+    return qa
+
+
+def _check_colors(paths: list[str], colors: list[str]) -> dict[str, int]:
+    counts = dict.fromkeys(colors, 0)
+    for path in paths:
+        pixels = inspect_png(path, expected_colors=colors)["expected_color_pixels"]
+        for color in counts:
+            counts[color] += pixels[color]
+    if not all(counts.values()):
+        raise _StageFailure("FIGURE_QA_FAILED", "Expected colors missing from PNG exports", counts)
+    return counts
 
 
 def execute_figure(
@@ -20,199 +55,209 @@ def execute_figure(
     expected_digest: str,
     context: Any,
 ) -> dict[str, Any]:
-    digest = figure_spec_digest(spec)
-    if digest != expected_digest:
-        raise FigureExecutionError("FigureSpec digest does not match the approved plan")
-    context.stage("preflight", mutation=False)
-    plan = compile_figure_spec(
-        spec,
-        origin_version=controller_origin_version(controller),
-    )
-    if not plan["executor_executable"]:
-        raise FigureExecutionError("; ".join(plan["blockers"]))
+    # Keep interactive tools from interleaving with a background figure's project.
+    with getattr(controller, "operation_lock", nullcontext()):
+        context.stage("preflight", mutation=False)
+        plan = compile_figure_spec(spec, origin_version=controller_origin_version(controller))
+        if plan["digest"] != expected_digest:
+            raise FigureExecutionError("FigureSpec digest does not match the approved plan")
+        if not plan["executor_executable"]:
+            raise FigureExecutionError("; ".join(plan["blockers"]))
+        return _FigureRun(controller, spec, context, plan).execute()
 
-    completed: list[str] = ["preflight"]
-    artifacts: list[dict[str, str]] = []
-    warnings: list[str] = list(plan["warnings"])
-    failed: dict[str, Any] | None = None
-    session_started = False
-    actual_input_ref: str | None = None
 
-    def run(stage: str, function, *, mutation: bool = True) -> ResultEnvelope:
-        nonlocal failed
-        context.stage(stage, mutation=mutation)
-        result: ResultEnvelope = function()
-        artifacts.extend(item.to_dict() for item in result.artifacts)
-        warnings.extend(result.warnings)
-        if result.success:
-            if stage not in completed:
-                completed.append(stage)
-        else:
-            failed = {
-                "failed_stage": stage,
-                "error_code": result.error_code,
-                "error_message": result.error_message,
-                "data": result.data,
-            }
-        return result
+class _FigureRun:
+    """State for one execution. Keep partial results when a later stage fails."""
 
-    try:
-        started = run("start", lambda: controller.start(visible=spec.visible, attach=False))
-        if not started.success:
-            return {"success": False, **failed, "completed_stages": completed, "artifacts": artifacts, "warnings": warnings}
-        session_started = True
-
-        if spec.route == "data_to_project":
-            input_stage = "connector" if spec.input.source_mode == "linked" else "input"
-            input_result = run(
-                input_stage,
-                lambda: controller.import_data(
-                    file_path=plan["resolved_input"],
-                    worksheet_name=spec.input.worksheet_ref,
-                    sheet_name=spec.input.sheet_name,
-                    has_header=spec.input.has_header,
-                    target_mode="new_workbook",
-                    source_mode=spec.input.source_mode,
-                ),
-            )
-        else:
-            input_result = run(
-                "input",
-                lambda: controller.open_project(source_path=plan["resolved_input"]),
-            )
-        if not input_result.success:
-            return {"success": False, **failed, "completed_stages": completed, "artifacts": artifacts, "warnings": warnings}
-        if spec.route == "data_to_project":
-            actual_input_ref = str(
-                (input_result.data or {}).get("worksheet_ref") or ""
-            ).strip() or None
-            planned_input_ref = plan.get("resolved_input_worksheet_ref")
-            if not actual_input_ref and spec.input.source_mode == "snapshot":
-                failed = {
-                    "failed_stage": input_stage,
-                    "error_code": "FIGURE_INPUT_REF_UNCONFIRMED",
-                    "error_message": "Import succeeded without returning a canonical worksheet_ref",
-                    "data": input_result.data,
-                }
-                return {"success": False, **failed, "completed_stages": completed, "artifacts": artifacts, "warnings": warnings}
-            if not actual_input_ref:
-                actual_input_ref = spec.input.worksheet_ref
-            if planned_input_ref and actual_input_ref != planned_input_ref:
-                failed = {
-                    "failed_stage": input_stage,
-                    "error_code": "FIGURE_INPUT_REF_MISMATCH",
-                    "error_message": (
-                        f"Origin created {actual_input_ref}, but the approved plan requires "
-                        f"{planned_input_ref}"
-                    ),
-                    "data": {
-                        "actual_worksheet_ref": actual_input_ref,
-                        "planned_worksheet_ref": planned_input_ref,
-                    },
-                }
-                return {"success": False, **failed, "completed_stages": completed, "artifacts": artifacts, "warnings": warnings}
-
-        for analysis in spec.analyses:
-            if analysis.backend == "origin_native" and analysis.create_operation:
-                analysis_stage = "native_operation"
-            elif analysis.backend == "origin_native":
-                analysis_stage = "native_analysis"
-            else:
-                analysis_stage = "analysis"
-            result = run(
-                analysis_stage,
-                lambda analysis=analysis: controller.run_analysis(
-                    worksheet_name=analysis.worksheet_ref,
-                    method=analysis.method,
-                    x_column=analysis.x_column,
-                    y_column=analysis.y_column,
-                    options={
-                        **analysis.options,
-                        "backend": analysis.backend,
-                        "create_operation": analysis.create_operation,
-                        "recalculate_mode": analysis.recalculate_mode,
-                    },
-                    row_start=analysis.row_start,
-                    row_end=analysis.row_end,
-                ),
-            )
-            if not result.success:
-                return {"success": False, **failed, "completed_stages": completed, "artifacts": artifacts, "warnings": warnings}
-
-        graph_names: dict[str, str] = {}
-        for plot in spec.plots:
-            result = run(
-                "plot",
-                lambda plot=plot: controller.create_graph(
-                    graph_type=plot.graph_type,
-                    roles=plot.roles,
-                    graph_name=plot.graph_name,
-                    allow_unverified=plot.allow_unverified,
-                ),
-            )
-            if not result.success:
-                return {"success": False, **failed, "completed_stages": completed, "artifacts": artifacts, "warnings": warnings}
-            graph_names[plot.id] = plot.graph_name or str((result.data or {}).get("graph_name") or plot.id)
-
-        saved = run(
-            "save",
-            lambda: controller.save_project_copy(
-                target_path=plan["resolved_project_output"],
-                overwrite=spec.outputs.overwrite == "replace",
-            ),
-        )
-        if not saved.success:
-            return {"success": False, **failed, "completed_stages": completed, "artifacts": artifacts, "warnings": warnings}
-
-        for export in spec.outputs.exports:
-            result = run(
-                "export",
-                lambda export=export: controller.export_graph(
-                    graph_name=graph_names[export.graph_id],
-                    output_path=export.path,
-                    export_format=export.format,
-                    overwrite="replace" if spec.outputs.overwrite == "replace" else "skip",
-                ),
-            )
-            if not result.success:
-                return {"success": False, **failed, "completed_stages": completed, "artifacts": artifacts, "warnings": warnings}
-
-        qa_ref = actual_input_ref or spec.input.worksheet_ref
-        if qa_ref:
-            qa = run(
-                "qa",
-                lambda: controller.read_worksheet(qa_ref, data_format="variant"),
-                mutation=False,
-            )
-            if not qa.success:
-                return {"success": False, **failed, "completed_stages": completed, "artifacts": artifacts, "warnings": warnings}
-            values = (qa.data or {}).get("values", [])
-            if len(values) < spec.qa.minimum_rows:
-                failed = {
-                    "failed_stage": "qa",
-                    "error_code": "FIGURE_QA_FAILED",
-                    "error_message": "Worksheet row count is below minimum_rows",
-                    "data": {"rows": len(values), "minimum_rows": spec.qa.minimum_rows},
-                }
-                return {"success": False, **failed, "completed_stages": completed, "artifacts": artifacts, "warnings": warnings}
-        elif "qa" not in completed:
-            completed.append("qa")
-
-        return {
-            "success": True,
-            "digest": digest,
+    def __init__(self, controller: Any, spec: FigureSpec, context: Any, plan: dict[str, Any]):
+        self.controller = controller
+        self.spec = spec
+        self.context = context
+        self.plan = plan
+        self.stage = "preflight"
+        self.completed = ["preflight"]
+        self.graphs: dict[str, str] = {}
+        self.outcome: dict[str, Any] = {
+            "success": False,
+            "digest": plan["digest"],
             "route": spec.route,
-            "completed_stages": completed,
-            "artifacts": artifacts,
-            "warnings": warnings,
-            "graph_names": graph_names,
-            "resolved_worksheet_ref": actual_input_ref,
+            "completed_stages": self.completed,
+            "artifacts": [],
+            "warnings": list(plan["warnings"]),
+            "graph_names": self.graphs,
+            "analyses": {},
         }
-    finally:
-        if session_started:
-            context.stage("shutdown", mutation=True)
-            shutdown = controller.shutdown()
-            artifacts.extend(item.to_dict() for item in shutdown.artifacts)
-            warnings.extend(shutdown.warnings)
-            if shutdown.success and "shutdown" not in completed:
-                completed.append("shutdown")
+
+    def execute(self) -> dict[str, Any]:
+        started = False
+        try:
+            session = self.run(
+                "start", self.controller.start, visible=self.spec.visible, attach=False
+            )
+            if session.get("already_active") or session.get("owned") is False:
+                raise _StageFailure(
+                    "SESSION_ALREADY_ACTIVE", "FigureSpec requires a fresh owned session"
+                )
+            started = True
+            worksheet = self.load_input()
+            self.outcome["resolved_worksheet_ref"] = worksheet or None
+            self.analyze_and_plot(worksheet)
+            png_paths = self.save_outputs()
+            self.outcome["qa"] = self.verify(worksheet, png_paths)
+            self.outcome["success"] = True
+        except Exception as exc:
+            self.record_failure(exc)
+        finally:
+            if started:
+                try:
+                    self.run("shutdown", self.controller.shutdown)
+                except Exception as exc:
+                    self.record_failure(exc)
+        return self.outcome
+
+    def run(
+        self, name: str, method: Callable[..., ResultEnvelope], /, *args: Any, **kwargs: Any
+    ) -> dict[str, Any]:
+        self.stage = name
+        self.context.stage(name, mutation=name != "qa")
+        result = method(*args, **kwargs)
+        self.outcome["artifacts"].extend(item.to_dict() for item in result.artifacts)
+        self.outcome["warnings"].extend(result.warnings)
+        if not result.success:
+            raise _StageFailure(
+                result.error_code or "FIGURE_EXECUTION_FAILED",
+                result.error_message or f"{name} failed",
+                result.data,
+            )
+        if name not in self.completed:
+            self.completed.append(name)
+        return result.data or {}
+
+    def record_failure(self, exc: Exception) -> None:
+        if self.stage in self.completed:
+            self.completed.remove(self.stage)
+        error = {
+            "failed_stage": self.stage,
+            "error_code": getattr(exc, "code", "FIGURE_EXECUTION_FAILED"),
+            "error_message": str(exc),
+            "data": getattr(exc, "data", None),
+        }
+        if "failed_stage" in self.outcome:
+            self.outcome["shutdown_error"] = error
+        else:
+            self.outcome.update(error, success=False)
+
+    def load_input(self) -> str:
+        source = self.spec.input
+        requested = (source.worksheet_ref or "").strip()
+        if self.spec.route == "restyle_project":
+            self.run("input", self.controller.open_project, source_path=self.plan["resolved_input"])
+            return requested
+        imported = self.run(
+            "connector" if source.source_mode == "linked" else "input",
+            self.controller.import_data,
+            file_path=self.plan["resolved_input"],
+            worksheet_name=self.plan["resolved_workbook"],
+            sheet_name=source.sheet_name,
+            has_header=source.has_header,
+            target_mode="new_workbook",
+            source_mode=source.source_mode,
+        )
+        worksheet = str(imported.get("worksheet_ref") or "").strip()
+        planned = self.plan["resolved_input_worksheet_ref"]
+        if not worksheet and (planned or not requested):
+            raise _StageFailure(
+                "FIGURE_INPUT_REF_UNCONFIRMED", "Import did not return worksheet_ref", imported
+            )
+        if planned and worksheet != planned:
+            raise _StageFailure(
+                "FIGURE_INPUT_REF_MISMATCH",
+                f"Origin created {worksheet}, expected {planned}",
+                {"actual_worksheet_ref": worksheet, "planned_worksheet_ref": planned},
+            )
+        return worksheet or requested
+
+    def analyze_and_plot(self, worksheet: str) -> None:
+        def resolve(reference: Any) -> Any:
+            aliases = (None, self.spec.input.worksheet_ref, self.plan["resolved_workbook"])
+            return worksheet if reference in aliases else reference
+
+        for analysis in self.spec.analyses:
+            self.outcome["analyses"][analysis.id] = self.run(
+                analysis.stage,
+                self.controller.run_analysis,
+                worksheet_name=resolve(analysis.worksheet_ref),
+                method=analysis.method,
+                x_column=analysis.x_column,
+                y_column=analysis.y_column,
+                options={
+                    **analysis.options,
+                    "backend": analysis.backend,
+                    "create_operation": analysis.create_operation,
+                    "recalculate_mode": analysis.recalculate_mode,
+                },
+                row_start=analysis.row_start,
+                row_end=analysis.row_end,
+            )
+        for plot in self.spec.plots:
+            roles = dict(plot.roles)
+            if "worksheet" in roles or self.plan["plot_capabilities"][plot.id] == "verified":
+                roles["worksheet"] = resolve(roles.get("worksheet"))
+            graph = self.run(
+                "plot",
+                self.controller.create_graph,
+                graph_type=plot.graph_type,
+                roles=roles,
+                graph_name=plot.graph_name,
+                allow_unverified=plot.allow_unverified,
+            )
+            graph_name = graph.get("graph_name") or graph.get("graph_id") or plot.graph_name
+            if not graph_name and any(
+                export.graph_id == plot.id for export in self.spec.outputs.exports
+            ):
+                raise _StageFailure(
+                    "FIGURE_GRAPH_REF_UNCONFIRMED", f"No Origin graph ref for {plot.id}"
+                )
+            self.graphs[plot.id] = graph_name or plot.id
+
+    def save_outputs(self) -> list[str]:
+        outputs = self.spec.outputs
+        replace = outputs.overwrite == "replace"
+        self.run(
+            "save",
+            self.controller.save_project_copy,
+            target_path=self.plan["resolved_project_output"],
+            overwrite=replace,
+        )
+        png_paths = []
+        for export, path in zip(outputs.exports, self.plan["resolved_exports"], strict=True):
+            exported = self.run(
+                "export",
+                self.controller.export_graph,
+                graph_name=self.graphs[export.graph_id],
+                output_path=path,
+                export_format=export.format,
+                overwrite="replace" if replace else "skip",
+            )
+            if export.format == "png":
+                png_paths.append(exported.get("path") or path)
+        return png_paths
+
+    def verify(self, worksheet: str, png_paths: list[str]) -> dict[str, Any]:
+        if self.spec.qa.reopen_project:
+            self.run(
+                "reopen",
+                self.controller.open_project,
+                source_path=self.plan["resolved_project_output"],
+            )
+        qa: dict[str, Any] = {}
+        if worksheet:
+            table = self.run("qa", self.controller.read_worksheet, worksheet, data_format="variant")
+            qa.update(_check_rows(table.get("values", []), self.spec))
+        else:
+            self.stage = "qa"
+            self.context.stage("qa", mutation=False)
+            self.completed.append("qa")
+        if self.spec.qa.expected_colors:
+            qa["expected_color_pixels"] = _check_colors(png_paths, self.spec.qa.expected_colors)
+        return qa

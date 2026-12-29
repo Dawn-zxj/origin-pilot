@@ -61,3 +61,22 @@ def test_inspection_rejects_missing_sheet_and_unsupported_extension(tmp_path: Pa
     unsupported.write_text("{}", encoding="utf-8")
     with pytest.raises(DataInspectionError, match="Unsupported"):
         inspect_data_source(unsupported)
+
+
+def test_inspection_preserves_text_identifiers_and_detects_tab_delimited_txt(tmp_path):
+    source = tmp_path / "samples.txt"
+    source.write_text("Device\tId\n0012\t1.5e-15\n0013\t3e-15\n", encoding="utf-8")
+    result = inspect_data_source(source)
+    assert result["labels"] == ["Device", "Id"]
+    assert result["column_profiles"][0]["first_non_empty"] == "0012"
+    assert result["column_profiles"][1]["last_non_empty"] == 3e-15
+
+
+def test_excel_text_is_not_reinterpreted_as_a_numeric_cell(tmp_path):
+    source = tmp_path / "identifiers.xlsx"
+    book = openpyxl.Workbook()
+    book.active.append(["Code", "Value"])
+    book.active.append(["0025", 1.0])
+    book.save(source)
+    profile = inspect_data_source(source)["column_profiles"][0]
+    assert profile["text_count"] == 1 and profile["first_non_empty"] == "0025"

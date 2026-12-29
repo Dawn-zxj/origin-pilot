@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import queue
 import threading
-from concurrent.futures import Future, TimeoutError as FutureTimeoutError
+from concurrent.futures import Future, wait
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -51,49 +51,64 @@ class SerialComWorker:
         self._thread: threading.Thread | None = None
         self._ready = threading.Event()
         self._start_error: BaseException | None = None
-        self._stop_lock = threading.Lock()
+        self._lifecycle = threading.Lock()
+        self._stopping = False
+        self._on_stop: Callable[[], None] | None = None
 
     @property
     def is_running(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
+        return not self._stopping and self._thread is not None and self._thread.is_alive()
 
     def start(self) -> None:
-        if self.is_running:
-            return
-        self._ready.clear()
-        self._start_error = None
-        self._thread = threading.Thread(
-            target=self._run,
-            name="origin-com-sta",
-            daemon=True,
-        )
-        self._thread.start()
-        self._ready.wait(timeout=5.0)
-        if self._start_error is not None:
-            error = self._start_error
-            self._thread = None
-            raise OriginAutomationError(f"COM worker initialization failed: {error}") from error
+        with self._lifecycle:
+            if self.is_running:
+                return
+            if self._thread and self._thread.is_alive():
+                raise WorkerNotRunningError("COM worker is stopping")
+            self._stopping = False
+            self._jobs = queue.Queue()
+            self._ready.clear()
+            self._start_error = None
+            self._thread = threading.Thread(target=self._run, name="origin-com-sta", daemon=True)
+            self._thread.start()
+            if not self._ready.wait(timeout=5):
+                self._stopping = True
+                self._jobs.put(None)
+                raise OriginAutomationError("COM worker did not initialize within 5 seconds")
+            if self._start_error is not None:
+                error = self._start_error
+                self._thread = None
+                raise OriginAutomationError(f"COM worker initialization failed: {error}") from error
 
     def submit(self, fn: Callable[[], Any], *, timeout: float | None = None) -> Any:
-        if not self.is_running:
-            raise WorkerNotRunningError("COM worker is not running")
         future: Future = Future()
-        self._jobs.put(_Job(fn=fn, future=future))
-        try:
-            return future.result(timeout=timeout)
-        except FutureTimeoutError as exc:
-            raise OriginTimeoutError("Origin COM operation exceeded its timeout") from exc
+        with self._lifecycle:
+            if not self.is_running:
+                raise WorkerNotRunningError("COM worker is not running")
+            self._jobs.put(_Job(fn=fn, future=future))
+        # An exception raised by fn (including TimeoutError) is not an STA timeout.
+        done, _ = wait([future], timeout=timeout)
+        if not done:
+            future.cancel()  # Don't execute a queued mutation after its caller timed out.
+            raise OriginTimeoutError("Origin COM operation exceeded its timeout")
+        return future.result()
+
+    def request_stop(self, on_stop: Callable[[], None] | None = None) -> None:
+        """Drain the current call and release the STA, without waiting for blocked COM."""
+        with self._lifecycle:
+            if self.is_running:
+                self._on_stop = on_stop
+                self._stopping = True
+                self._jobs.put(None)
 
     def stop(self, *, join_timeout: float = 5.0) -> None:
-        with self._stop_lock:
-            thread = self._thread
-            if thread is None:
-                return
-            self._jobs.put(None)
-            thread.join(timeout=join_timeout)
-            if thread.is_alive():
-                raise OriginAutomationError("COM worker did not stop before the shutdown timeout")
-            self._thread = None
+        thread = self._thread
+        if thread is None:
+            return
+        self.request_stop()
+        thread.join(timeout=join_timeout)
+        if thread.is_alive():
+            raise OriginAutomationError("COM worker did not stop before the shutdown timeout")
 
     def _run(self) -> None:
         try:
@@ -115,4 +130,9 @@ class SerialComWorker:
                 except BaseException as exc:
                     job.future.set_exception(exc)
         finally:
-            self._finalize()
+            try:
+                if self._on_stop is not None:
+                    self._on_stop()
+            finally:
+                self._on_stop = None
+                self._finalize()

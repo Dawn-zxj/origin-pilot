@@ -11,5 +11,5 @@ if (-not (Test-Path -LiteralPath $RuntimePython) -or -not (Test-Path -LiteralPat
 }
 
 $env:PYTHONNOUSERSITE = '1'
-& $RuntimePython -m origin_com_automation.server
+& $RuntimePython -I -m origin_com_automation.server
 exit $LASTEXITCODE

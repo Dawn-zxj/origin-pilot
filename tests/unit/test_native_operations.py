@@ -1,6 +1,6 @@
 import pytest
 
-import origin_com_automation.com.origin_api as origin_api
+import origin_com_automation.com.analysis as origin_api
 from origin_com_automation.com.origin_api import OriginController
 from origin_com_automation.native.common import NativeValidationError, OutputRef, RangeRef
 from origin_com_automation.native.operations import (
@@ -26,6 +26,9 @@ class NativeApp:
         self.lt_strings = {
             "fitlr.oy$": '[Book1]Data!(C"FitLR X",D"FitLR Y")',
         }
+
+    def FindWorksheet(self, ref):
+        return PythonSheet()
 
     def Execute(self, script):
         self.scripts.append(script)
@@ -417,3 +420,70 @@ def test_explicit_python_analysis_is_labeled_non_editable():
     assert result.data["editable_in_origin"] is False
     assert result.data["native_operation_created"] is False
     assert any("does not create" in warning for warning in result.warnings)
+
+
+@pytest.mark.parametrize(("method", "expected"), [
+    ("linear_fit", "fitlr -r 1 iy:=[Book1]Data!(A,B) oy:=<new>;"),
+    ("fft", "fft1 -r 1 ix:=[Book1]Data!A iy:=[Book1]Data!B;"),
+])
+def test_native_numeric_columns_are_resolved_before_execution(method, expected):
+    app = PythonApp()
+    app.lt_strings["fft1.oy$"] = "[Book1]Data!(C,D)"
+    controller = owned_controller(app)
+    result = controller.run_analysis(
+        worksheet_name="worksheet_page:Book1:Data", method=method, x_column=0, y_column=1
+    )
+    assert result.success, result.to_dict()
+    assert app.scripts == [expected]
+    invalid = controller.run_analysis(
+        worksheet_name="[Book1]Data", method=method, x_column=0, y_column=5
+    )
+    assert invalid.error_code == "ANALYSIS_COLUMN_NOT_FOUND"
+    assert app.scripts == [expected]
+
+
+def test_repeat_fit_keeps_independent_operation_refs():
+    app = PythonApp()
+    controller = owned_controller(app)
+    args = dict(worksheet_name="[Book1]Data", method="linear_fit", x_column=0, y_column=1)
+    first = controller.run_analysis(**args)
+    app.lt_strings["fitlr.oy$"] = "[Book1]Data!(E,F)"
+    second = controller.run_analysis(**args)
+    assert first.data["operation_ref"] != second.data["operation_ref"]
+    assert controller._analysis_operations.get(first.data["operation_ref"])["operation_range"].endswith("!(C,D)")
+    assert controller._analysis_operations.get(second.data["operation_ref"])["operation_range"].endswith("!(E,F)")
+
+
+def test_python_failure_and_missing_pairs_do_not_poison_sta(monkeypatch):
+    import threading
+    from origin_com_automation.com.worker import SerialComWorker
+
+    caller = threading.get_ident()
+    app = PythonApp()
+    worker = SerialComWorker(initialize=lambda: None, finalize=lambda: None)
+    controller = owned_controller(app)
+    controller.worker = worker
+    reads = []
+
+    def get_data(*args):
+        reads.append(threading.get_ident())
+        return ((0, 1), (1, None), (2, -1.23456789e-300), (3, float("nan")), (4, 9))
+
+    def compute(method, x, y, options):
+        assert threading.get_ident() == caller
+        assert x == [0, 4] and y == [1, 9]
+        raise RuntimeError("convergence failure")
+
+    app.sheet.GetData = get_data
+    monkeypatch.setattr(origin_api, "run_analysis_data", compute)
+    try:
+        failed = controller.run_analysis(
+            worksheet_name="[Book1]Data", method="linear_fit", x_column=0, y_column=1,
+            options={"backend": "python"},
+        )
+        assert failed.error_code == "ANALYSIS_EXECUTION_FAILED"
+        assert failed.error_message == "convergence failure"
+        assert reads and reads[0] != caller
+        assert controller.list_analysis_operations().success
+    finally:
+        worker.stop()

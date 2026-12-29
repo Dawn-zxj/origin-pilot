@@ -1,7 +1,7 @@
 import pytest
 
 from origin_com_automation.services.analysis import build_analysis_request
-from origin_com_automation.services.exports import select_changed_artifact, snapshot_artifacts
+from origin_com_automation.services.exports import publish_export
 from origin_com_automation.services.projects import (
     SourceOverwriteError,
     copy_project,
@@ -73,15 +73,9 @@ def test_analysis_request_requires_explicit_columns_and_method():
 def test_rename_export_selects_new_file_instead_of_existing_target(tmp_path):
     old = tmp_path / "graph.png"
     old.write_bytes(b"old")
-    before = snapshot_artifacts(tmp_path, "graph")
-    renamed = tmp_path / "graph1.png"
-    renamed.write_bytes(b"new-image")
-
-    selected = select_changed_artifact(
-        tmp_path,
-        "graph",
-        before,
-        suffixes={".png"},
-    )
-
-    assert selected == renamed.resolve()
+    staged = tmp_path / "staged.png"
+    staged.write_bytes(b"new-image")
+    selected = publish_export(staged, old, "rename")
+    assert selected == tmp_path / "graph1.png"
+    assert selected.read_bytes() == b"new-image"
+    assert old.read_bytes() == b"old"

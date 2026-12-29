@@ -9,9 +9,21 @@ from typing import Any
 from .project_support import collection_items, labtalk_quote, safe_attr
 
 GRAPH_OPTION_KEYS = {
-    "x_min", "x_max", "y_min", "y_max", "x_tick_step", "y_tick_step",
-    "x_scale", "y_scale", "x_title", "y_title", "legend", "rescale",
-    "plot_styles", "data_binding", "categorical_style",
+    "x_min",
+    "x_max",
+    "y_min",
+    "y_max",
+    "x_tick_step",
+    "y_tick_step",
+    "x_scale",
+    "y_scale",
+    "x_title",
+    "y_title",
+    "legend",
+    "rescale",
+    "plot_styles",
+    "data_binding",
+    "categorical_style",
 }
 SCALE_TYPES = {"linear": 0, "log10": 2, "ln": 8, "log2": 9}
 LINE_CONNECTIONS = {
@@ -49,7 +61,7 @@ def graph_reference(app: Any, identifier: str) -> str:
     if len(parts) == 2:
         return parts[1]
     page_name, layer_name = parts[1], parts[2]
-    match = re.search(r"(\d+)$", layer_name)
+    match = re.fullmatch(r"(?:Layer)?(\d+)", layer_name, re.IGNORECASE)
     if match:
         return f"[{page_name}]{int(match.group(1))}"
     try:
@@ -82,7 +94,7 @@ def graph_configuration_commands(options: Mapping[str, Any], labtalk: str | None
     unknown = sorted(set(options) - GRAPH_OPTION_KEYS)
     if unknown:
         raise ValueError(f"Unsupported graph options: {', '.join(unknown)}")
-    commands: list[str] = []
+    commands: list[str] = ["rescale;"] if options.get("rescale") else []
     for axis in ("x", "y"):
         if f"{axis}_min" in options:
             commands.append(f"layer.{axis}.from={float(options[f'{axis}_min'])};")
@@ -101,8 +113,6 @@ def graph_configuration_commands(options: Mapping[str, Any], labtalk: str | None
         if f"{axis}_title" in options:
             flag = "xb" if axis == "x" else "yl"
             commands.append(f"label -{flag} {labtalk_quote(str(options[f'{axis}_title']))};")
-    if options.get("rescale"):
-        commands.append("rescale;")
     if options.get("legend") is True:
         commands.append("legend;")
     elif options.get("legend") is False:
@@ -145,14 +155,21 @@ def normalize_graph_data_binding(value: Any) -> dict[str, Any] | None:
         return None
     if not isinstance(value, Mapping):
         raise ValueError("data_binding must be an object")
-    unknown = sorted(set(value) - {"worksheet_name", "x_column", "y_columns", "label_column", "plot_type"})
+    unknown = sorted(
+        set(value) - {"worksheet_name", "x_column", "y_columns", "label_column", "plot_type"}
+    )
     if unknown:
         raise ValueError(f"Unsupported data_binding fields: {', '.join(unknown)}")
     worksheet_name = str(value.get("worksheet_name", "")).strip()
-    y_columns = list(value.get("y_columns") or [])
+    raw_columns = value.get("y_columns")
+    if not isinstance(raw_columns, (list, tuple)):
+        raise ValueError("data_binding y_columns must be a list")
+    y_columns = list(raw_columns)
     plot_type = str(value.get("plot_type", "line")).lower()
     if not worksheet_name or "x_column" not in value or not y_columns:
-        raise ValueError("data_binding requires worksheet_name, x_column, and at least one y_column")
+        raise ValueError(
+            "data_binding requires worksheet_name, x_column, and at least one y_column"
+        )
     if plot_type not in DATA_BINDING_PLOT_TYPES:
         raise ValueError("data_binding plot_type must be line, scatter, line_symbol, or bar")
     normalized = {
@@ -192,7 +209,9 @@ def normalize_categorical_style(value: Any) -> dict[str, Any] | None:
             raise ValueError(f"Style for category {category!r} must be an object")
         unknown_style = sorted(set(raw_style) - {"color", "shape", "fill", "size"})
         if unknown_style:
-            raise ValueError(f"Unsupported style fields for category {category!r}: {', '.join(unknown_style)}")
+            raise ValueError(
+                f"Unsupported style fields for category {category!r}: {', '.join(unknown_style)}"
+            )
         style: dict[str, Any] = {}
         if "color" in raw_style:
             color = str(raw_style["color"]).strip()
@@ -202,12 +221,16 @@ def normalize_categorical_style(value: Any) -> dict[str, Any] | None:
         if "shape" in raw_style:
             shape = str(raw_style["shape"]).strip().lower()
             if shape not in CATEGORY_SHAPES:
-                raise ValueError(f"Category {category!r} shape must be one of: {', '.join(CATEGORY_SHAPES)}")
+                raise ValueError(
+                    f"Category {category!r} shape must be one of: {', '.join(CATEGORY_SHAPES)}"
+                )
             style["shape"] = shape
         if "fill" in raw_style:
             fill = str(raw_style["fill"]).strip().lower()
             if fill not in CATEGORY_FILLS:
-                raise ValueError(f"Category {category!r} fill must be one of: {', '.join(CATEGORY_FILLS)}")
+                raise ValueError(
+                    f"Category {category!r} fill must be one of: {', '.join(CATEGORY_FILLS)}"
+                )
             style["fill"] = fill
         if "size" in raw_style:
             size = float(raw_style["size"])
@@ -231,8 +254,16 @@ def normalize_categorical_legend(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, Mapping):
         raise ValueError("legend must be true, false, or an object")
     allowed = {
-        "mode", "source", "plot_index", "position", "font_size", "line_spacing",
-        "border", "background", "replace_existing", "show_all_categories",
+        "mode",
+        "source",
+        "plot_index",
+        "position",
+        "font_size",
+        "line_spacing",
+        "border",
+        "background",
+        "replace_existing",
+        "show_all_categories",
     }
     unknown = sorted(set(value) - allowed)
     if unknown:

@@ -1,21 +1,18 @@
-$paramLive = $false
-if ($args -contains '-Live') {
-    $paramLive = $true
-}
-$allowExisting = $args -contains '-AllowExisting'
+param(
+    [switch]$Live,
+    [switch]$AllowExisting
+)
 $ErrorActionPreference = 'Stop'
 $PluginRoot = Split-Path -Parent $PSScriptRoot
-$VenvPython = Join-Path $PluginRoot '.venv\Scripts\python.exe'
-if (-not (Test-Path -LiteralPath $VenvPython)) {
-    & (Join-Path $PSScriptRoot 'bootstrap.ps1')
+$Python = Join-Path $PluginRoot '.venv\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $Python)) {
+    $Python = & (Join-Path $PSScriptRoot 'runtime_path.ps1') -Python
+    if (-not (Test-Path -LiteralPath (Join-Path (Split-Path $Python) 'pytest.exe'))) {
+        & (Join-Path $PSScriptRoot 'bootstrap.ps1') -WithTestDeps
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
 }
-if ($paramLive) {
-    $env:ORIGIN_LIVE_SMOKE = '1'
-}
-if ($allowExisting) {
-    $env:ORIGIN_ALLOW_EXISTING = '1'
-}
-# Origin terminates its COM local server during Exit; pytest's Windows
-# faulthandler reports that handled RPC disconnect as a fatal-looking trace.
-& $VenvPython -m pytest -q -p no:faulthandler -m smoke
+$env:ORIGIN_LIVE_SMOKE = [int]$Live.IsPresent
+$env:ORIGIN_ALLOW_EXISTING = [int]$AllowExisting.IsPresent
+& $Python -m pytest -q -rs -m smoke (Join-Path $PluginRoot 'tests\smoke')
 exit $LASTEXITCODE

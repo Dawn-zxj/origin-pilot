@@ -302,3 +302,171 @@ def test_execute_figure_stops_after_first_failed_stage(tmp_path):
     assert result["success"] is False
     assert result["failed_stage"] == "plot"
     assert [name for name, _ in controller.calls] == ["start", "import_data", "create_graph", "shutdown"]
+
+
+def snapshot_spec(tmp_path):
+    source = tmp_path / "input.csv"
+    source.write_text("x,y\n1,2\n3,4\n", encoding="utf-8")
+    spec = minimal_spec(
+        input={"path": str(source), "worksheet_ref": "WF", "source_mode": "snapshot"},
+        analyses=[{
+            "id": "fit", "method": "linear_fit", "worksheet_ref": "[WF]Sheet1",
+            "x_column": 0, "y_column": 1,
+        }],
+        outputs={
+            "project_path": str(tmp_path / "out.opju"),
+            "exports": [{"graph_id": "main", "format": "png", "path": str(tmp_path / "out.png")}],
+        },
+    )
+    spec.plots[0].roles["worksheet"] = "[WF]Sheet1"
+    return spec
+
+
+class SnapshotController(WorkflowController):
+    def import_data(self, **kwargs):
+        return self._ok("import_data", worksheet_ref="[WF]Sheet1", **kwargs)
+
+    def create_graph(self, **kwargs):
+        self.calls.append(("create_graph", kwargs))
+        return ResultEnvelope.ok({"graph_name": "MainGraph2"})
+
+
+def execute_spec(controller, spec):
+    return execute_figure(controller, spec, expected_digest=figure_spec_digest(spec), context=Context())
+
+
+def test_snapshot_preflight_checks_analysis_and_plot_before_origin(tmp_path):
+    from origin_com_automation.workflows.executor import FigureExecutionError
+
+    spec = snapshot_spec(tmp_path)
+    spec.analyses[0].worksheet_ref = "[WF]input"
+    spec.plots[0].roles["worksheet"] = "[WF]input"
+    plan = compile_figure_spec(spec, origin_version=None)
+    assert plan["resolved_input_worksheet_ref"] == "[WF]Sheet1"
+    assert any("analysis fit" in message for message in plan["blockers"])
+    assert any("plot main" in message for message in plan["blockers"])
+    controller = SnapshotController()
+    with pytest.raises(FigureExecutionError, match="Sheet1"):
+        execute_spec(controller, spec)
+    assert not controller.calls
+    spec.input.worksheet_ref = "[WF]Sheet1"
+    assert not compile_figure_spec(spec, origin_version=None)["executor_executable"]
+
+
+@pytest.mark.parametrize(
+    "returned, code",
+    [(None, "FIGURE_INPUT_REF_UNCONFIRMED"), ("[WF2]Sheet1", "FIGURE_INPUT_REF_MISMATCH")],
+)
+def test_snapshot_runtime_ref_must_match_plan(tmp_path, returned, code):
+    class Renamed(WorkflowController):
+        def import_data(self, **kwargs):
+            return self._ok("import_data", worksheet_ref=returned)
+
+    controller = Renamed()
+    result = execute_spec(controller, snapshot_spec(tmp_path))
+    assert not result["success"]
+    assert result["error_code"] == code
+    assert result["completed_stages"] == ["preflight", "start", "shutdown"]
+    assert [name for name, _ in controller.calls] == ["start", "import_data", "shutdown"]
+
+
+def test_snapshot_binds_omitted_worksheet_and_checks_reopened_project(tmp_path):
+    spec = snapshot_spec(tmp_path)
+    del spec.plots[0].roles["worksheet"]
+    spec.qa.reopen_project = True
+    controller = SnapshotController()
+    result = execute_spec(controller, spec)
+    assert result["success"]
+    assert result["analyses"]["fit"]["worksheet_name"] == "[WF]Sheet1"
+    calls = dict(controller.calls)
+    assert calls["import_data"]["worksheet_name"] == "WF"
+    assert calls["create_graph"]["roles"]["worksheet"] == "[WF]Sheet1"
+    assert calls["export_graph"]["graph_name"] == "MainGraph2"
+    assert calls["open_project"]["source_path"] == spec.outputs.project_path
+    assert calls["read_worksheet"]["name"] == "[WF]Sheet1"
+    assert result["completed_stages"][-3:] == ["reopen", "qa", "shutdown"]
+
+
+def test_linked_connector_renamed_sheet_is_used_by_all_consumers(tmp_path):
+    spec = snapshot_spec(tmp_path)
+    spec.input.source_mode = "linked"
+    spec.input.worksheet_ref = "[WF]input"
+    spec.analyses[0].worksheet_ref = "[WF]input"
+    spec.plots[0].roles["worksheet"] = "WF"
+    controller = SnapshotController()
+    result = execute_spec(controller, spec)
+    assert result["success"]
+    calls = dict(controller.calls)
+    assert calls["import_data"]["worksheet_name"] == "WF"
+    assert calls["run_analysis"]["worksheet_name"] == "[WF]Sheet1"
+    assert calls["create_graph"]["roles"]["worksheet"] == "[WF]Sheet1"
+    assert calls["read_worksheet"]["name"] == "[WF]Sheet1"
+
+
+def test_preflight_checks_graph_ids_formats_and_output_conflicts(tmp_path):
+    spec = snapshot_spec(tmp_path)
+    export = spec.outputs.exports[0]
+    export.graph_id = "missing"
+    export.format = "svg"
+    spec.outputs.exports.append(export.model_copy())
+    plan = compile_figure_spec(spec, origin_version="9.8.0.200")
+    assert not plan["executor_executable"]
+    for failure in ("unknown graph id", "does not match svg", "collision", "SVG export"):
+        assert any(failure in message for message in plan["blockers"])
+
+
+def test_workflow_never_takes_over_an_already_started_session(tmp_path):
+    class Active(WorkflowController):
+        def start(self, **kwargs):
+            return self._ok("start", already_active=True, owned=True)
+
+    controller = Active()
+    result = execute_spec(controller, snapshot_spec(tmp_path))
+    assert result["error_code"] == "SESSION_ALREADY_ACTIVE"
+    assert [name for name, _ in controller.calls] == ["start"]
+
+
+def test_shutdown_failure_cannot_mask_a_previous_error_or_report_success(tmp_path):
+    class FailedShutdown(SnapshotController):
+        def shutdown(self):
+            return ResultEnvelope.fail("SHUTDOWN_UNCONFIRMED", "shutdown failed")
+
+    spec = snapshot_spec(tmp_path)
+    result = execute_spec(FailedShutdown(), spec)
+    assert result["success"] is False
+    assert result["failed_stage"] == "shutdown"
+    spec.qa.critical_columns = ["C"]
+    result = execute_spec(FailedShutdown(), spec)
+    assert result["failed_stage"] == "qa"
+    assert result["shutdown_error"]["error_code"] == "SHUTDOWN_UNCONFIRMED"
+    assert "qa" not in result["completed_stages"]
+
+
+def test_qa_checks_populated_rows_and_critical_columns(tmp_path):
+    class MissingValues(SnapshotController):
+        def read_worksheet(self, name, **kwargs):
+            return ResultEnvelope.ok({"values": [[1, None], [None, None], [None, ""]]})
+
+    spec = snapshot_spec(tmp_path)
+    result = execute_spec(MissingValues(), spec)
+    assert result["error_code"] == "FIGURE_QA_FAILED"
+    assert result["data"]["rows"] == 1
+    spec.qa.minimum_rows = 1
+    result = execute_spec(MissingValues(), spec)
+    assert result["error_code"] == "FIGURE_QA_FAILED"
+    assert "column: B" in result["error_message"]
+
+
+def test_expected_colors_checked_in_actual_png_exports(tmp_path):
+    from PIL import Image
+
+    spec = snapshot_spec(tmp_path)
+    spec.outputs.overwrite = "replace"
+    Image.new("RGB", (6, 6), "red").save(spec.outputs.exports[0].path)
+    spec.qa.expected_colors = ["#ff0000"]
+    result = execute_spec(SnapshotController(), spec)
+    assert result["qa"]["expected_color_pixels"] == {"#ff0000": 36}
+    spec.qa.expected_colors.append("#0000ff")
+    result = execute_spec(SnapshotController(), spec)
+    assert result["error_code"] == "FIGURE_QA_FAILED"
+    assert result["data"]["#0000ff"] == 0

@@ -385,3 +385,23 @@ def test_configure_graph_does_not_destroy_a_plot_reused_for_the_same_xy_binding(
     assert old_plot.destroyed is False
     assert plots.Count == 1
     assert plots.added[0][0].ranges == [("X", 0), ("Y", 1)]
+
+
+def test_single_layer_multiple_y_uses_one_plot_per_pair():
+    app = PlotApp()
+    snapshots = iter([set(), {101}])
+    controller = OriginController(
+        worker=InlineWorker(),
+        dispatch_factory=lambda progid, attach: app,
+        process_snapshot=lambda: next(snapshots),
+    )
+    assert controller.start(progid="Origin.Application").success
+    result = controller.create_plot(
+        worksheet_name="Book1", graph_type="line", x_column=0, y_columns=[1, 2],
+    )
+    assert result.success
+    assert result.data["layers_created"] == 1
+    plots = app.page.Layers.items[0].DataPlots
+    assert [pair.ranges for pair, _ in plots.added] == [
+        [("X", 0), ("Y", 1)], [("X", 0), ("Y", 2)]
+    ]

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import time
-from collections import OrderedDict
-from concurrent.futures import Future, ThreadPoolExecutor
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from threading import RLock
 from typing import Any, Callable
 from uuid import uuid4
@@ -26,7 +26,8 @@ class TaskManager:
         self.max_results = max_results
         self._lock = RLock()
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="origin-workflow")
-        self._tasks: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._tasks: dict[str, dict[str, Any]] = {}
+        self._finished: deque[str] = deque()
 
     @property
     def task_count(self) -> int:
@@ -50,44 +51,37 @@ class TaskManager:
             "finished_at": None,
             "future": None,
         }
-        with self._lock:
-            self._tasks[task_id] = record
 
-        def run() -> Any:
+        def run() -> None:
             with self._lock:
-                if record["state"] == "cancelled":
-                    return None
-                record["state"] = "running"
-                record["started_at"] = time.time()
+                record.update(state="running", started_at=time.time())
             try:
                 result = function(TaskContext(self, task_id))
             except Exception as exc:
-                with self._lock:
-                    record["state"] = "failed"
-                    record["error_code"] = getattr(exc, "code", "TASK_FAILED")
-                    record["error_message"] = str(exc)
-                    record["finished_at"] = time.time()
-                    record["mutation_active"] = False
-                self._prune()
-                return None
+                result = {
+                    "success": False,
+                    "error_code": getattr(exc, "code", "TASK_FAILED"),
+                    "error_message": str(exc),
+                }
+
             with self._lock:
                 record["result"] = result
                 if isinstance(result, dict) and result.get("success") is False:
-                    record["state"] = "failed"
-                    record["error_code"] = result.get("error_code", "TASK_FAILED")
-                    record["error_message"] = result.get(
-                        "error_message", "Workflow returned an unsuccessful result"
+                    record.update(
+                        state="failed",
+                        error_code=result.get("error_code") or "TASK_FAILED",
+                        error_message=result.get("error_message") or "Workflow failed",
                     )
                 else:
                     record["state"] = "succeeded"
-                record["finished_at"] = time.time()
-                record["mutation_active"] = False
-            self._prune()
-            return result
+                if isinstance(result, dict) and "completed_stages" in result:
+                    # A failed stage followed by successful cleanup was never completed.
+                    record["completed_stages"] = list(result["completed_stages"])
+                self._finish(task_id)
 
-        future = self._executor.submit(run)
         with self._lock:
-            record["future"] = future
+            record["future"] = self._executor.submit(run)
+            self._tasks[task_id] = record
         return task_id
 
     def _stage(self, task_id: str, stage_id: str, *, mutation: bool) -> None:
@@ -106,19 +100,16 @@ class TaskManager:
             if record["state"] == "succeeded" and record["current_stage"]:
                 if record["current_stage"] not in completed:
                     completed.append(record["current_stage"])
-            return {
-                key: value
-                for key, value in record.items()
-                if key != "future"
-            } | {"completed_stages": completed}
+            return {key: value for key, value in record.items() if key != "future"} | {
+                "completed_stages": completed
+            }
 
     def cancel(self, task_id: str) -> dict[str, Any]:
         with self._lock:
             record = self._tasks[task_id]
-            future: Future | None = record["future"]
-            if record["state"] == "queued" and future is not None and future.cancel():
+            if record["state"] == "queued" and record["future"].cancel():
                 record["state"] = "cancelled"
-                record["finished_at"] = time.time()
+                self._finish(task_id)
                 return self.status(task_id)
             return {
                 **self.status(task_id),
@@ -126,21 +117,16 @@ class TaskManager:
                 "error_message": "Running Origin tasks cannot be cancelled safely",
             }
 
-    def _prune(self) -> None:
-        with self._lock:
-            while len(self._tasks) > self.max_results:
-                removable = next(
-                    (
-                        task_id
-                        for task_id, record in self._tasks.items()
-                        if record["state"] in {"succeeded", "failed", "cancelled"}
-                    ),
-                    None,
-                )
-                if removable is None:
-                    break
-                self._tasks.pop(removable, None)
+    def _finish(self, task_id: str) -> None:
+        # Only completed tasks count towards retention. Keep them in completion order.
+        self._tasks[task_id].update(finished_at=time.time(), mutation_active=False)
+        self._finished.append(task_id)
+        if len(self._finished) > self.max_results:
+            del self._tasks[self._finished.popleft()]
 
     def shutdown(self) -> None:
-        self._executor.shutdown(wait=True, cancel_futures=True)
-
+        with self._lock:
+            for task_id in list(self._tasks):
+                if self._tasks.get(task_id, {}).get("state") == "queued":
+                    self.cancel(task_id)
+        self._executor.shutdown(wait=True)

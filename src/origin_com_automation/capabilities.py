@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-import re
 from typing import Any, Literal
+
+from .com.versions import _origin_version_tuple
 
 CapabilityStatus = Literal["verified", "supported_unverified", "unsupported"]
 
@@ -32,9 +33,17 @@ CAPABILITIES: tuple[Capability, ...] = (
         "verified",
         notes="CSV and Excel imports default to persistent local Data Connectors with source hash and cell-profile validation.",
     ),
-    Capability("connector.local_file", "verified", notes="CSV create, refresh, and disconnect on Origin 10.1."),
+    Capability(
+        "connector.local_file",
+        "verified",
+        notes="CSV create, refresh, and disconnect on Origin 10.1.",
+    ),
     Capability("connector.remote_authenticated", "unsupported"),
-    Capability("matrix.read_write", "verified", notes="Create, rectangular write, readback, and OPJU reopen on Origin 10.1."),
+    Capability(
+        "matrix.read_write",
+        "verified",
+        notes="Create, rectangular write, readback, and OPJU reopen on Origin 10.1.",
+    ),
     Capability("matrix.transform", "supported_unverified"),
     Capability(
         "image.import",
@@ -42,7 +51,13 @@ CAPABILITIES: tuple[Capability, ...] = (
         min_origin="9.85",
         notes="Real Image Page create/import requires Origin 2021b; live-verified on Origin 10.1.",
     ),
-    Capability("image.export_convert", "supported_unverified"),
+    Capability("image.export_convert", "supported_unverified", min_origin="9.85"),
+    Capability("graph.export_svg", "supported_unverified", min_origin="9.85"),
+    Capability(
+        "graph.apply_template",
+        "unsupported",
+        notes="Existing graph bindings cannot be preserved reliably.",
+    ),
     Capability("analysis.python_structured", "verified"),
     Capability(
         "analysis.python_explicit",
@@ -87,8 +102,16 @@ CAPABILITIES: tuple[Capability, ...] = (
     Capability("project.note_create_write_info", "verified"),
     Capability("project.note_export", "supported_unverified"),
     Capability("project.note_delete", "supported_unverified"),
-    Capability("workflow.figurespec", "verified", notes="Data-to-project route with editable OPJU, PNG export, QA, and shutdown."),
-    Capability("workflow.serial_batch", "verified", notes="Two-item serialized FigureSpec smoke on Origin 10.1."),
+    Capability(
+        "workflow.figurespec",
+        "verified",
+        notes="Data-to-project route with editable OPJU, PNG export, QA, and shutdown.",
+    ),
+    Capability(
+        "workflow.serial_batch",
+        "verified",
+        notes="Two-item serialized FigureSpec smoke on Origin 10.1.",
+    ),
 )
 
 
@@ -100,25 +123,13 @@ def capability_report(
     """Return stable capability metadata, optionally limited to one domain."""
 
     prefix = f"{domain.strip().lower()}." if domain else None
-    selected = (
-        item for item in CAPABILITIES if prefix is None or item.name.startswith(prefix)
-    )
-    detected_numbers = re.findall(r"\d+", origin_version or "")
-    detected = (
-        (int(detected_numbers[0]), int(detected_numbers[1]))
-        if len(detected_numbers) >= 2
-        else None
-    )
+    selected = (item for item in CAPABILITIES if prefix is None or item.name.startswith(prefix))
+    detected = _origin_version_tuple(origin_version)
 
     def reported(item: Capability) -> dict[str, Any]:
         data = {**asdict(item), "detected_origin": origin_version}
         if item.min_origin:
-            minimum_numbers = re.findall(r"\d+", item.min_origin)
-            minimum = (
-                (int(minimum_numbers[0]), int(minimum_numbers[1]))
-                if len(minimum_numbers) >= 2
-                else None
-            )
+            minimum = _origin_version_tuple(item.min_origin)
             if detected is None or minimum is None or detected < minimum:
                 data["status"] = "unsupported"
                 data["version_gate_applied"] = True

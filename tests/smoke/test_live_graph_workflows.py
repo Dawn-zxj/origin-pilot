@@ -56,7 +56,7 @@ def test_live_graph_preview_pixels_layout_and_template_discovery(tmp_path):
             action="dual_y", graph_ref=graph.data["graph_id"]
         )
         assert layout.success, layout.to_dict()
-        assert layout.data["status"] == "supported_unverified"
+        assert layout.data["verification"]["verified"] is True
 
         preview_path = tmp_path / "preview.png"
         preview = controller.view_graph(
@@ -69,6 +69,43 @@ def test_live_graph_preview_pixels_layout_and_template_discovery(tmp_path):
         assert metrics["nonblank_ratio"] > 0
         assert metrics["unique_color_count"] > 2
         assert preview_path.stat().st_size > 0
+
+        second = controller.create_plot(
+            worksheet_name=imported.data["worksheet_ref"],
+            graph_type="line",
+            x_column=0,
+            y_columns=[2],
+            graph_name="CompareGraph",
+        )
+        assert second.success, second.to_dict()
+        first_ref = graph.data["graph_id"]
+        second_ref = second.data["graph_id"]
+        for action, target, args in [
+            ("add_layer", second_ref, {}),
+            ("grid", second_ref, {"rows": 1, "columns": 2}),
+            ("extract", second_ref, {"layer_refs": ["1"]}),
+            ("link_axes", first_ref, {"layer_refs": ["1", "2"]}),
+            ("merge", first_ref, {"source_graph_refs": [first_ref, second_ref]}),
+            ("inset", first_ref, {"source_graph_refs": [second_ref], "position": [0.55, 0.1, 0.9, 0.45]}),
+        ]:
+            result = controller.manage_graph_layout(action=action, graph_ref=target, **args)
+            assert result.success, (action, result.to_dict())
+            verification = result.data["verification"]
+            assert verification["verified"] is True
+            if action == "inset":
+                assert verification["inset_plots"] == verification["source_plots"]
+                if verification.get("copy_method") == "DataRange":
+                    assert verification["inset_bindings"] == verification["source_bindings"]
+                    series = verification["inset_bindings"][0]
+                    assert series["plot_type"] == 200
+                    assert series["x"][1:] == series["y"][1:] == (0, 3)
+        for fmt in ("pdf", "tiff"):
+            path = tmp_path / f"rendered.{fmt}"
+            rendered = controller.export_graph(
+                graph_name=first_ref, output_path=str(path), export_format=fmt
+            )
+            assert rendered.success, rendered.to_dict()
+            assert path.stat().st_size > 0
     finally:
         stopped = controller.shutdown()
         assert stopped.success, stopped.to_dict()

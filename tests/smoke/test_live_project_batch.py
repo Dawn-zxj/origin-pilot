@@ -50,6 +50,7 @@ def test_live_two_item_figurespec_batch(tmp_path):
                 "input": {
                     "path": str(source),
                     "worksheet_ref": f"BatchData{index}",
+                    "source_mode": "snapshot",
                     "has_header": True,
                 },
                 "plots": [
@@ -57,7 +58,7 @@ def test_live_two_item_figurespec_batch(tmp_path):
                         "id": "main",
                         "graph_type": "scatter",
                         "roles": {
-                            "worksheet": f"BatchData{index}",
+                            "worksheet": f"[BatchData{index}]Sheet1",
                             "x": "A",
                             "y": "B",
                         },

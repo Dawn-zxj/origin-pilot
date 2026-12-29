@@ -8,7 +8,8 @@ from types import SimpleNamespace
 from openpyxl import Workbook
 
 from origin_com_automation.com.errors import OriginTimeoutError
-from origin_com_automation.com.origin_api import OriginController, _system_worksheet_template
+from origin_com_automation.com.origin_api import OriginController
+from origin_com_automation.com.worksheet_io import _system_worksheet_template
 
 
 class InlineWorker:
@@ -406,3 +407,30 @@ def test_segmented_labtalk_reports_the_exact_failed_segment():
     assert result.data["failed_statement"] == "bad;"
     assert result.data["completed_segments"] == 1
     assert app.scripts == ["x=1;", "bad;"]
+
+
+def test_existing_snapshot_import_preserves_trailing_cells(tmp_path):
+    source = tmp_path / "patch.csv"
+    source.write_text("X,Y\n1,100\n2,200\n", encoding="utf-8")
+    app = DataApp()
+    app.sheet.Rows = 4
+    app.sheet.Columns.Item(1).values = [10, 20, 30, 40]
+    controller = started_controller(app)
+    result = controller.import_data(
+        file_path=str(source), worksheet_name="[Benchmark]Sheet1",
+        target_mode="existing_worksheet", source_mode="snapshot",
+    )
+    assert result.success, result.to_dict()
+    assert app.sheet.Columns.Item(1).values == [100, 200, 30, 40]
+    assert app.sheet.Columns.Item(2).values[0] == 999
+
+
+def test_recovery_requires_current_server_and_prevents_early_copy(tmp_path):
+    controller = started_controller(DataApp(), worker=PoisonAfterStartWorker())
+    timed_out = controller.write_worksheet("[Benchmark]Sheet1", [[1]])
+    assert timed_out.error_code == "COM_TIMEOUT"
+    assert timed_out.data["recovery_requires_same_server"] is True
+    assert timed_out.data["recovery_scope"] == "current_mcp_server_process"
+    assert controller.start().error_code == "SESSION_POISONED"
+    assert controller.open_project(source_path=str(tmp_path / "source.opju")).error_code == "SESSION_POISONED"
+    assert not list(tmp_path.iterdir())

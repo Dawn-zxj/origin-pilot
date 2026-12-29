@@ -14,6 +14,8 @@
 </p>
 <p align="center"><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
 
+> **Local preview 0.5.0+refactor.1** · [Setup, tested workflows and known limits (Chinese)](docs/REFACTOR-0.5.0.md). The release links below still target stable 0.2.3.
+
 <!-- section:what-it-does -->
 ## What It Does
 
@@ -30,7 +32,7 @@ and native Analysis Operations, save a separate project, export figures, and che
 - Create editable calculated columns as Origin `F(x)` formulas.
 - Run a verified Origin-native linear fit as a recalculating Analysis Operation; broader methods
   are available only through explicit, clearly labeled compatibility routes.
-- Create and modify graphs, including series, axes, legends, layouts, templates, and export options.
+- Create and modify graphs, including series, axes, legends, layouts, and export options. You can list OTP/OTPU templates. Applying them to existing graphs is unsupported.
 - Read and edit worksheets, matrices, Image Pages, Notes, and Project Explorer folders.
 - Save a new OPJU, export PNG/TIFF/PDF/SVG, preview graphs, and verify bindings and artifacts.
 

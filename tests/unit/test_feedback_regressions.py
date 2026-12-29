@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from origin_com_automation.com.origin_api import (
-    OriginController,
+from origin_com_automation.com.origin_api import OriginController
+from origin_com_automation.com.graph_support import graph_configuration_commands as _graph_configuration_commands
+from origin_com_automation.com.graph_data import (
     _categorical_style_commands,
-    _graph_configuration_commands,
     _verify_categorical_legend,
 )
 from origin_com_automation.com.errors import LabTalkExecutionError
