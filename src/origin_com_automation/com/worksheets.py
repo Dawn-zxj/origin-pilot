@@ -417,6 +417,22 @@ class WorksheetOperations(OriginRuntime):
                     rows=initial_rows,
                     columns=existing_width,
                 )
+                # Reopened books can have 20 visible rows but only 6 populated.
+                # Confirm the extent independently before shortening the snapshot.
+                if 0 < len(merged) < initial_rows:
+                    columns = [_worksheet_column(sheet, column + i) for i in range(existing_width)]
+                    if all(callable(safe_attr(c, "GetData")) for c in columns):
+                        full = [_column_variant_values(c, 0, -1) for c in columns]
+                        if max(map(len, full)) == len(merged):
+                            check = [
+                                [v[r] if r < len(v) else None for v in full]
+                                for r in range(len(merged))
+                            ]
+                            if not matrix_mismatches(check, merged):
+                                initial_rows = len(merged)
+                                preservation_rows = max(initial_rows, end)
+                                preserved_rows = min(row, initial_rows) + max(0, initial_rows - end)
+                                preserved_cell_count = preserved_rows * existing_width
                 if len(merged) != initial_rows or any(
                     len(item) != existing_width for item in merged
                 ):

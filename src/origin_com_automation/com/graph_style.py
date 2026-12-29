@@ -373,7 +373,7 @@ def apply_style(app, layer, style: GraphStyle, info=None, kind=None):
                 f"{obj}.font=font({style.font});{obj}.fsize={title};",
             ]
         )
-    colors = style.colors()
+    colors = style.colors(count)
     used = []
     if not style.preserve_series:
         occurrences: dict[str, int] = {}

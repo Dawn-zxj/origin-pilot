@@ -176,6 +176,14 @@ Start a new Codex task and ask “Run origin_health_check to check COM registrat
   method, smoothing, and units are not guessed.
 - After `COM_TIMEOUT`, use `origin_recover_session` and then start a fresh owned Origin session.
 
+### Inspect and edit a result
+
+New workbooks open inside the project with long names, units, comments and column widths fitted to sampled values. The original headers and numeric precision are retained. Existing worksheet layouts are left alone. Use `source_mode="snapshot"` to edit imported cells directly. A linked workbook keeps its connector, so refresh can replace manual edits. For whitespace TXT files use snapshot mode with a bare workbook name. Recalculate and save Excel files if an uncached formula is reported.
+
+- To reuse a Python fit, smooth, derivative, normalization or peak result, give a FigureSpec analysis an `output_column` such as `Smoothed`. Use that name as the next Y column or in `roles.y`. The new column keeps the original row positions and contains static values. Re-plan after changing a source file.
+- Use `style.auto_layout=true` to recompute axes and legend placement on an existing layer with shared X and aligned rows. Leave it off to retain the current bounds. Use `sequential_viridis` for ordered series and `diverging_bias` for signed sweeps ordered around zero.
+- For native distributions use `origin_create_graph` with `allow_unverified=true`, a worksheet role and `y` set to one column for `histogram` or a list for `box` and `violin`. Each group occupies a separate column. Check the installed templates and the exported figure.
+
 <!-- section:scope-limits -->
 ## Verified Scope And Limits
 

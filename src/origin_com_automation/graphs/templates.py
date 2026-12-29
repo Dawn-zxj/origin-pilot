@@ -16,6 +16,16 @@ class GraphTemplateError(ValueError):
 _digest = sha256_file
 
 
+def installed_template(program: Path, graph_type: str, preferred: str) -> str | None:
+    """Match shipped templates in either file format without a full tree scan."""
+    choices = (preferred, "HeatMap") if graph_type == "heatmap" else (preferred,)
+    for name in choices:
+        for folder in (program, program / "Templates"):
+            if any((folder / (name + ext)).is_file() for ext in (".otpu", ".otp")):
+                return name
+    return None
+
+
 def discover_templates(roots: list[str]) -> list[dict[str, object]]:
     templates: list[dict[str, object]] = []
     seen: set[Path] = set()
