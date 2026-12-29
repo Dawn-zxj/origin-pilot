@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Place the curve behind the ring, remove both endpoint markers and slightly deepen the inner shadow.
+
 ## 0.6.1
 
 - Update the plugin and composer icons with a double-peak plot and matching README colors.
