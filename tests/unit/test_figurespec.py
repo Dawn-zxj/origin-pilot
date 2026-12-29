@@ -509,3 +509,16 @@ def test_restyle_cleans_only_its_unchanged_workflow_copy(tmp_path, exit_confirme
     assert controller.scratch.exists()==(changed or not exit_confirmed)
     assert bool(result["artifacts"])==controller.scratch.exists()
     assert source.read_bytes()==b"original"
+
+
+def test_review_digest_and_early_blockers(tmp_path):
+    source = tmp_path / "table.txt"
+    source.write_text("X Y\n1 2")
+    spec = minimal_spec(input={"path": str(source)}, plots=[])
+    plan = compile_figure_spec(spec, origin_version="9.9")
+    assert "snapshot" in str(plan["blockers"])
+    source.write_text("X Y\n1 3")
+    assert plan["digest"] != figure_spec_digest(spec)
+    spec = minimal_spec(plots=[dict(id="a", graph_type="scatter",
+                                    roles={"x":"A","y":["B","C"],"label":"D"})])
+    assert "single Y" in str(compile_figure_spec(spec, origin_version="9.9")["blockers"])

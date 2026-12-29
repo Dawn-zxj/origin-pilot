@@ -169,4 +169,14 @@ def validate_graph_request(graph_id: str, roles: Mapping[str, Any]) -> dict[str,
         raise GraphCatalogError(f"unsupported roles for {graph_id}: {', '.join(unsupported)}")
     if any(value is None or str(value).strip() == "" for value in roles.values()):
         raise GraphCatalogError("graph role references must be non-empty")
+    ys = roles.get("y")
+    if isinstance(ys, (list, tuple)):
+        if not ys or any(not str(y).strip() for y in ys):
+            raise GraphCatalogError("y must contain at least one valid column")
+        if "label" in roles and len(ys) != 1:
+            raise GraphCatalogError("label requires a single Y column")
+        if spec.status != "verified" and graph_id != "box":
+            raise GraphCatalogError(f"{graph_id} requires a single Y column")
+    if any(isinstance(v, (list, tuple)) for k,v in roles.items() if k != "y"):
+        raise GraphCatalogError("Only y can contain multiple columns")
     return graph_catalog()[graph_id]

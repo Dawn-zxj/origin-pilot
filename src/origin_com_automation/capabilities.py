@@ -128,6 +128,11 @@ def capability_report(
 
     def reported(item: Capability) -> dict[str, Any]:
         data = {**asdict(item), "detected_origin": origin_version}
+        # This is a static catalog. It never executes a probe in the user's project.
+        data["verified_on"] = "10.1.0.178" if item.status == "verified" else None
+        data["instance_tested"] = False
+        if item.status == "verified" and origin_version != data["verified_on"]:
+            data["status"] = "supported_unverified"
         if item.min_origin:
             minimum = _origin_version_tuple(item.min_origin)
             if detected is None or minimum is None or detected < minimum:

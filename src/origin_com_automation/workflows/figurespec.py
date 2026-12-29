@@ -15,7 +15,7 @@ from ..mcp.schemas import AnalysisExecution
 from ..native.xfunctions import verified_native_analysis_methods
 from ..services.analysis import build_analysis_request
 from ..services.exports import export_suffixes
-from ..utils.hashing import canonical_digest
+from ..utils.hashing import canonical_digest, sha256_file
 from ..utils.runtime import StrictModel
 
 
@@ -112,7 +112,11 @@ class FigureSpec(StrictModel):
 
 
 def figure_spec_digest(spec: FigureSpec) -> str:
-    return canonical_digest(spec)
+    source = Path(spec.input.path).expanduser().resolve()
+    return canonical_digest({
+        "spec": spec.model_dump(mode="json", exclude_none=True),
+        "input_sha256": sha256_file(source) if source.is_file() else None,
+    })
 
 
 def _check_operations(
@@ -296,6 +300,9 @@ def compile_figure_spec(
         ".xlsm",
     }:
         blockers.append("data_to_project requires CSV, TSV, or Excel input")
+    if (spec.route == "data_to_project" and source.suffix.lower() == ".txt"
+            and spec.input.source_mode == "linked"):
+        blockers.append("TXT requires input.source_mode=snapshot and a bare worksheet_ref")
     if spec.route == "restyle_project" and source.suffix.lower() != ".opju":
         blockers.append("restyle_project requires an OPJU input")
     output = Path(spec.outputs.project_path).expanduser().resolve()
