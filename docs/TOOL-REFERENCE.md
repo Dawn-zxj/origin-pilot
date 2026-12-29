@@ -1,4 +1,4 @@
-# Origin COM Automation Tool Reference
+# Origin Pilot Tool Reference
 
 The plugin exposes 45 public tools. Codex normally chooses and calls them from a plain-language
 request; this catalog is for users who want to check the exact surface or write structured calls.

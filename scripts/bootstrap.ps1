@@ -52,4 +52,4 @@ try {
     $lock.Dispose()
 }
 
-Write-Output "Origin COM Automation external runtime is ready: $RuntimePython"
+Write-Output "Origin Pilot external runtime is ready: $RuntimePython"

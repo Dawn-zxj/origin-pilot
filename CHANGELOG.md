@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3
+
+- Rename Origin COM Automation to Origin Pilot and move the repository to `Dawn-zxj/origin-pilot`.
+- Keep the plugin ID, MCP server key and Python package name unchanged for existing installations.
+
 ## 0.6.2
 
 - Place the curve behind the ring, remove both endpoint markers and slightly deepen the inner shadow.

@@ -1,4 +1,4 @@
-# Origin COM Automation Architecture
+# Origin Pilot Architecture
 
 This document describes the local runtime, safety controller, Origin execution boundary, and source
 modules behind the user-facing plugin. The short version is: Codex sends a validated request, one

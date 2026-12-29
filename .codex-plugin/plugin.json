@@ -1,17 +1,17 @@
 {
   "name": "origin-com-automation",
-  "version": "0.6.2",
-  "description": "Safe serialized Origin COM automation for data analysis, plotting, and export.",
+  "version": "0.6.3",
+  "description": "An MCP-powered AI assistant for scientific plotting and data analysis in Origin.",
   "author": {
     "name": "Dawn"
   },
-  "homepage": "https://github.com/Dawn-zxj/origin-com-automation",
-  "repository": "https://github.com/Dawn-zxj/origin-com-automation",
+  "homepage": "https://github.com/Dawn-zxj/origin-pilot",
+  "repository": "https://github.com/Dawn-zxj/origin-pilot",
   "license": "MIT",
   "skills": "./skills/",
   "interface": {
-    "displayName": "Origin COM Automation",
-    "shortDescription": "Control Origin safely from Codex.",
+    "displayName": "Origin Pilot",
+    "shortDescription": "Analyze data and plot in Origin from Codex.",
     "longDescription": "Start an owned Origin instance, inspect and copy projects, run explicit analyses, create graphs, and export validated artifacts through a local Python COM bridge.",
     "developerName": "Dawn",
     "category": "Productivity",
