@@ -7,8 +7,9 @@ from typing import Any
 
 from ..graphs.axis_ranges import nice_range
 from ..graphs.style import AxisStyle, GraphStyle
-from .graph_data import _execute_graph_commands
-from .graph_support import SCALE_TYPES
+from .graph_data import _execute_graph_commands, _worksheet_column_catalog
+from .graph_layout import _xy_bindings
+from .graph_support import DATA_BINDING_PLOT_TYPES, SCALE_TYPES
 from .project_support import safe_attr
 from .worksheet_io import _column_variant_values, _worksheet_column
 from .worksheet_support import is_missing_cell
@@ -56,30 +57,72 @@ def _caption(col: Any) -> tuple[str, str]:
     return str(name), str(safe_attr(col, "Units") or "")
 
 
+def _bar_bounds(axis, positions, categorical):
+    """Include the full end bars, retaining Origin's row-number text ticks."""
+    low, high = min(positions), max(positions)
+    if categorical or low == high:
+        slot = 1.0
+    else:
+        slot = min(x - low for x in positions if x > low)
+        slot = min(slot, min(high - x for x in positions if x < high))
+    if not axis.limits:
+        low, high = low - slot / 2, high + slot / 2
+        if axis.include_zero:
+            low, high = min(0, low), max(0, high)
+    else:
+        low, high = axis.limits
+    step = axis.step or slot * max(
+        1, math.ceil((high - low) / slot / (20 if categorical else axis.ticks))
+    )
+    if (high - low) / step > 100:
+        raise ValueError("Tick increment would draw more than 100 intervals")
+    return low, high, step
+
+
 def prepare_style(
-    style: GraphStyle, sheet: Any, x: int, ys: list[int], kind: str
+    style: GraphStyle,
+    sheet: Any,
+    x: int,
+    ys: list[int],
+    kind: str,
+    *,
+    rows: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Read only bound columns and count only drawable XY pairs in the limits."""
     style.check_count(len(ys))
     axes = (style.x, style.y)
     scales = [
-        a.scale or ("log10" if kind == "loglog" or i == 1 and kind == "semilog" else "linear")
+        a.scale
+        or ("log10" if kind == "loglog" or i == 1 and kind == "semilog" else "linear")
         for i, a in enumerate(axes)
     ]
     columns = [_worksheet_column(sheet, i) for i in (x, *ys)]
     names = [_caption(col) for col in columns]
-    end = int(sheet.Rows) - 1
-    if end < 0:
+    start, end = rows if rows else (0, int(sheet.Rows) - 1)
+    if end < start:
         raise ValueError("Cannot style an empty data range")
-    xs = [_number(v) for v in _column_variant_values(columns[0], 0, end)]
+    raw_x = _column_variant_values(columns[0], start, end)
+    # Origin uses 1-based worksheet rows for text labels (FAQ-207). Do not
+    # recode the source or compress missing rows into a new set of categories.
+    categorical = kind == "bar" and all(
+        isinstance(v, str) or is_missing_cell(v) for v in raw_x
+    )
+    if categorical and scales[0] != "linear":
+        raise ValueError("Text categories require a linear X axis")
+    xs = [
+        float(row) if categorical and not is_missing_cell(v) else _number(v)
+        for row, v in enumerate(raw_x, start + 1)
+    ]
     warnings = []
     samples = []
+    sample_lines = []
+    bar_positions: set[float] = set()
     extents: list[list[float]] = [[], []]
     longest = 0
     for index, col in enumerate(columns[1:], 1):
         points = []
         nonpositive = 0
-        for xv, cell in zip(xs, _column_variant_values(col, 0, end)):
+        for xv, cell in zip(xs, _column_variant_values(col, start, end)):
             yv = _number(cell)
             if xv is None or yv is None:
                 continue
@@ -90,9 +133,18 @@ def prepare_style(
         if not points:
             raise ValueError(f"Series {index} has no drawable numeric XY pairs")
         if nonpositive:
-            warnings.append(f"Series {index}: {nonpositive} nonpositive pairs excluded by log10")
+            warnings.append(
+                f"Series {index}: {nonpositive} nonpositive pairs excluded by log10"
+            )
         longest = max(longest, len(points))
-        samples.extend(points[:: max(1, math.ceil(len(points) / 500))])
+        sample = points[:: max(1, math.ceil(len(points) / 500))]
+        if sample[-1] != points[-1]:
+            sample.append(points[-1])
+        samples.extend(sample)
+        if kind == "bar":
+            bar_positions.update(x for x, _ in points)
+        elif kind != "scatter":
+            sample_lines.extend(zip(sample, sample[1:]))
         for i, axis in enumerate(axes):
             low = min(p[i] for p in points)
             high = max(p[i] for p in points)
@@ -100,7 +152,12 @@ def prepare_style(
             if axis.limits and (low < axis.limits[0] or high > axis.limits[1]):
                 warnings.append(f"Series {index}: explicit {'xy'[i]} limits crop data")
     ranges = [
-        _bounds(a, extents[i], scales[i], i == 1 and kind == "bar") for i, a in enumerate(axes)
+        _bar_bounds(a, bar_positions, categorical)
+        if i == 0 and kind == "bar" and scales[i] == "linear"
+        else _bounds(
+            a, extents[i], scales[i], i == 1 and kind == "bar" and scales[i] == "linear"
+        )
+        for i, a in enumerate(axes)
     ]
     captions = [
         names[0],
@@ -117,10 +174,13 @@ def prepare_style(
         scales=scales,
         ranges=ranges,
         samples=samples,
+        sample_lines=sample_lines,
+        bars=kind == "bar",
         longest=longest,
         warnings=warnings,
         titles=titles,
-        labels=style.series_labels or [n or f"Series {i}" for i, (n, _) in enumerate(names[1:], 1)],
+        labels=style.series_labels
+        or [n or f"Series {i}" for i, (n, _) in enumerate(names[1:], 1)],
     )
 
 
@@ -133,8 +193,33 @@ def _fraction(value, limits, scale):
 
 def _corner(info, width, height):
     counts = dict.fromkeys(("top_left", "top_right", "bottom_left", "bottom_right"), 0)
-    for point in info["samples"]:
-        x, y = (_fraction(point[i], info["ranges"][i], info["scales"][i]) for i in (0, 1))
+
+    def project(point):
+        return tuple(
+            _fraction(point[i], info["ranges"][i], info["scales"][i]) for i in (0, 1)
+        )
+
+    def positions():
+        for point in info["samples"]:
+            x, y = project(point)
+            yield x, y
+            if info.get("bars"):
+                baseline = (
+                    0
+                    if info["scales"][1] == "log10"
+                    else _fraction(0, info["ranges"][1], "linear")
+                )
+                anchor = min(1, max(0, baseline))
+                for j in range(1, 11):
+                    yield x, y + (anchor - y) * j / 10
+        for a, b in info.get("sample_lines", []):
+            x, y = project(a)
+            dx, dy = (v - u for u, v in zip((x, y), project(b)))
+            steps = math.ceil(min(32, max(abs(dx), abs(dy)) * 16))
+            for j in range(1, steps):
+                yield x + dx * j / steps, y + dy * j / steps
+
+    for x, y in positions():
         if not (0 <= x <= 1 and 0 <= y <= 1):
             continue
         for key in counts:
@@ -142,7 +227,12 @@ def _corner(info, width, height):
             dy = y if key.startswith("bottom") else 1 - y
             if dx < width + 0.06 and dy < height + 0.06:
                 counts[key] += 1
-    return min(counts, key=counts.get)
+    best = min(counts, key=counts.get)
+    if counts[best]:
+        info["warnings"].append(
+            "All legend corners contain data. Check the preview for overlap."
+        )
+    return best
 
 
 def _run(layer, commands):
@@ -158,7 +248,9 @@ def _legend(app, layer, style, info, size):
     if mode == "keep":
         return mode
     labels = info["labels"] if info else style.series_labels
-    if mode == "hide" or (mode == "auto" and len(labels) == 1 and not style.series_labels):
+    if mode == "hide" or (
+        mode == "auto" and len(labels) == 1 and not style.series_labels
+    ):
         _run(layer, ["label -r legend;"])
         return "hide"
     _run(layer, ["legend;"])
@@ -168,7 +260,9 @@ def _legend(app, layer, style, info, size):
         )
     _run(
         layer,
-        [f"legend.font=font({style.font});legend.fsize={size};legend.background=0;legend.vgap=12;"],
+        [
+            f"legend.font=font({style.font});legend.fsize={size};legend.background=0;legend.vgap=12;"
+        ],
     )
     var = app.LTVar
     page_w, page_h = var("page.width"), var("page.height")
@@ -176,6 +270,20 @@ def _legend(app, layer, style, info, size):
     w, h = var("layer.width") * page_w / 100, var("layer.height") * page_h / 100
     lw, lh = var("legend.width"), var("legend.height")
     if mode == "auto":
+        if labels and len(labels) >= 6 and lh > 0.48 * h and lw < 0.41 * w:
+            # Interleave in row order. Keep each marker bound to its plot.
+            items = [f"\\l({i}) {name}" for i, name in enumerate(labels, 1)]
+            obj = layer.GraphObjects.Item("Legend")
+            obj.Text = "\n".join(
+                "     ".join(items[i : i + 2]) for i in range(0, len(items), 2)
+            )
+            if var("legend.width") > 0.94 * w:
+                obj.Text = "\n".join(items)
+            lw, lh = var("legend.width"), var("legend.height")
+        if not style.legend_size and (lw > w * 0.94 or lh > h * 0.94):
+            factor = max(0.75, min(w / max(lw, 1), h / max(lh, 1)) * 0.92)
+            _run(layer, [f"legend.fsize={round(size * factor)};"])
+            lw, lh = var("legend.width"), var("legend.height")
         mode = _corner(info, lw / w, lh / h)
     if info and (lw > w * 0.94 or lh > h * 0.94):
         info["warnings"].append(
@@ -187,17 +295,64 @@ def _legend(app, layer, style, info, size):
     return mode
 
 
+def _existing_style(app, layer, style):
+    """Use plotted rows, never a guessed X column or unplotted sheet tails."""
+    bindings = _xy_bindings(app, layer.Parent.Name, int(layer.Index) + 1)
+    if not bindings or len(bindings) != int(layer.DataPlots.Count):
+        raise ValueError("auto_layout needs known XY plot bindings")
+    first = bindings[0]
+    if any(
+        b["plot_type"] != first["plot_type"]
+        or b["x"] != first["x"]
+        or b["y"][1:] != first["x"][1:]
+        for b in bindings
+    ):
+        raise ValueError(
+            "auto_layout needs one plot type, shared X and aligned row ranges"
+        )
+    names = [first["x"][0], *(b["y"][0] for b in bindings)]
+    catalog = {}
+    for entry in _worksheet_column_catalog(app):
+        name = entry["dataset_name"]
+        if name in names:
+            if name in catalog:
+                raise ValueError(f"Ambiguous Origin dataset {name}")
+            catalog[name] = entry
+    if not all(name in catalog for name in names):
+        raise ValueError("auto_layout could not resolve all plotted columns")
+    sheet = catalog[names[0]]["sheet"]
+    if any(entry["sheet"] is not sheet for entry in catalog.values()):
+        raise ValueError("auto_layout needs columns from the same worksheet")
+    x, *ys = (int(catalog[name]["index"]) for name in names)
+    kind = next(
+        k for k, v in DATA_BINDING_PLOT_TYPES.items() if v == first["plot_type"]
+    )
+    adjusted = style.model_copy(deep=True)
+    for key in ("x", "y"):
+        axis = getattr(adjusted, key)
+        if not axis.scale:
+            code = app.LTVar(f"layer.{key}.type")
+            if code not in (0, 1, 2):
+                raise ValueError("auto_layout requires linear or log10 axes")
+            axis.scale = "log10" if code == 2 else "linear"
+    info = prepare_style(adjusted, sheet, x, ys, kind, rows=first["x"][1:])
+    return info, kind
+
+
 def apply_style(app, layer, style: GraphStyle, info=None, kind=None):
     count = int(layer.DataPlots.Count)
     style.check_count(count)
     page = layer.Parent
     # LTVar reads the active layer, whereas Execute can target a hidden page.
     _run(app, [f"win -a {page.Name};page.active={int(layer.Index) + 1};"])
+    creating = info is not None
+    if not creating and style.auto_layout:
+        info, kind = _existing_style(app, layer, style)
     tick, title, legend, width, marker = style.sizes()
     commands = []
     if info and not style.marker_size and kind == "line_symbol":
         marker = min(marker, max(3.5, 205 / info["longest"]))
-    if info:
+    if creating:
         commands.append("layer.left=19;layer.top=8;layer.width=75;layer.height=74;")
     warnings = info["warnings"] if info else []
     for i, (key, obj, axis) in enumerate((("x", "XB", style.x), ("y", "YL", style.y))):
@@ -221,30 +376,42 @@ def apply_style(app, layer, style: GraphStyle, info=None, kind=None):
     colors = style.colors()
     used = []
     if not style.preserve_series:
-        if count > len(colors):
-            warnings.append("Palette repeats. Check series labels and marker shapes.")
+        occurrences: dict[str, int] = {}
+        shapes = (2, 1, 3, 5, 4, 6, 7)
         for i in range(count):
             color = colors[i % len(colors)]
+            repeat = occurrences.get(color.lower(), 0)
+            occurrences[color.lower()] = repeat + 1
             used.append(color)
             ref = f"set %({i + 1},@D)"
             commands.append(f'{ref} -c color("{color}");')
             if kind == "bar":
                 commands.append(f'{ref} -pfb color("{color}");')
+                if repeat:
+                    commands.append(f"{ref} -pfp {repeat % 6};")
+            if repeat and kind in {"line", "line_symbol", "semilog", "loglog"}:
+                commands.append(f"{ref} -d {repeat % 4};")
             if kind != "scatter" and kind != "bar":
                 commands.append(f"{ref} -w {round(width * 1000)};")
             if kind in {"scatter", "line_symbol"} or style.marker_size:
                 commands.append(f"{ref} -z {marker};")
             if kind in {"scatter", "line_symbol"}:
-                commands.append(f"{ref} -k {(2, 1, 3, 5, 4, 6, 7)[i % 7]};")
+                shape = (i % len(colors) + repeat) % len(shapes)
+                commands.append(f"{ref} -k {shapes[shape]};")
+        capacity = {"bar": 6, "scatter": 7, "line_symbol": 28, None: 1}.get(kind, 4)
+        if max(occurrences.values()) > capacity:
+            warnings.append(
+                "Series share visual styles. Check the legend or use a larger palette."
+            )
     _run(layer, commands)
     for i, (obj, axis) in enumerate((("XB", style.x), ("YL", style.y))):
-        text = info["titles"][i] if info else axis.title
-        if not info and axis.unit:
+        text = info["titles"][i] if creating else axis.title
+        if not creating and axis.unit:
             text = (text or layer.GraphObjects.Item(obj).Text) + f" ({axis.unit})"
         if text:
             layer.GraphObjects.Item(obj).Text = text
             _run(layer, [f"{obj}.show=1;"])
-        elif info and obj == "YL":
+        elif creating and obj == "YL":
             # A multi-quantity graph must not inherit the first series as its axis title.
             _run(layer, ["YL.show=0;"])
     position = _legend(app, layer, style, info, legend)
@@ -253,6 +420,12 @@ def apply_style(app, layer, style: GraphStyle, info=None, kind=None):
         bounds = [app.LTVar(f"layer.{key}.{attr}") for attr in ("from", "to", "inc")]
         actual[key] = bounds
         expected = info["ranges"][i] if info else getattr(style, key).limits
-        if expected and not all(math.isclose(a, b, rel_tol=1e-6) for a, b in zip(bounds, expected)):
-            raise ValueError(f"Origin returned {key} range {bounds}, expected {expected}")
-    return dict(theme=style.theme, colors=used, axes=actual, legend=position, warnings=warnings)
+        if expected and not all(
+            math.isclose(a, b, rel_tol=1e-6) for a, b in zip(bounds, expected)
+        ):
+            raise ValueError(
+                f"Origin returned {key} range {bounds}, expected {expected}"
+            )
+    return dict(
+        theme=style.theme, colors=used, axes=actual, legend=position, warnings=warnings
+    )

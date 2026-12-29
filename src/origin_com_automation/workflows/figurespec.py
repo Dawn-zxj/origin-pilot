@@ -27,7 +27,24 @@ class FigureInput(StrictModel):
     source_mode: Literal["linked", "snapshot"] = "linked"
 
 
+COLUMN_RESULTS = {
+    "smooth": "smoothed",
+    "derivative": "derivative",
+    "normalization": "normalized",
+    "linear_fit": "fitted",
+    "polynomial_fit": "fitted",
+    "nonlinear_fit": "fitted",
+    "peak_analysis": "y",
+}
+
+
 class FigureAnalysis(AnalysisExecution):
+    output_column: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        description="Append aligned Python results under this new long name. Reference by name in later steps.",
+    )
     id: str
     method: str
     worksheet_ref: str
@@ -47,6 +64,12 @@ class FigureAnalysis(AnalysisExecution):
 
     @model_validator(mode="after")
     def execution_modes_are_explicit(self) -> "FigureAnalysis":
+        if self.output_column is not None:
+            self.output_column = self.output_column.strip()
+            if not self.output_column or self.output_column.isdecimal():
+                raise ValueError("output_column must be a nonnumeric label")
+            if self.backend != "python" or self.method not in COLUMN_RESULTS:
+                raise ValueError("output_column requires row-aligned Python analysis")
         reserved = sorted(set(self.options) & {"backend", "create_operation", "recalculate_mode"})
         if reserved:
             raise ValueError(
@@ -113,10 +136,12 @@ class FigureSpec(StrictModel):
 
 def figure_spec_digest(spec: FigureSpec) -> str:
     source = Path(spec.input.path).expanduser().resolve()
-    return canonical_digest({
-        "spec": spec.model_dump(mode="json", exclude_none=True),
-        "input_sha256": sha256_file(source) if source.is_file() else None,
-    })
+    return canonical_digest(
+        {
+            "spec": spec.model_dump(mode="json", exclude_none=True),
+            "input_sha256": sha256_file(source) if source.is_file() else None,
+        }
+    )
 
 
 def _check_operations(
@@ -195,7 +220,10 @@ def _check_operations(
             elif (
                 spec.route == "restyle_project"
                 and not spec.input.worksheet_ref
-                and entry["status"] == "verified"
+                and (
+                    entry["status"] == "verified"
+                    or plot.graph_type in {"box", "violin", "histogram", "errorbar"}
+                )
             ):
                 blockers.append(f"plot {plot.id} requires a worksheet role")
         if entry["status"] == "supported_unverified":
@@ -267,6 +295,8 @@ def _stages(spec: FigureSpec) -> list[dict[str, Any]]:
     ]
     for stage in dict.fromkeys(item.stage for item in spec.analyses):
         stages.append({"id": stage, "mutation": True})
+    if any(a.output_column for a in spec.analyses):
+        stages.append({"id": "analysis_output", "mutation": True})
     if spec.plots:
         stages.append({"id": "plot", "mutation": True})
     stages.extend(
@@ -300,8 +330,11 @@ def compile_figure_spec(
         ".xlsm",
     }:
         blockers.append("data_to_project requires CSV, TSV, or Excel input")
-    if (spec.route == "data_to_project" and source.suffix.lower() == ".txt"
-            and spec.input.source_mode == "linked"):
+    if (
+        spec.route == "data_to_project"
+        and source.suffix.lower() == ".txt"
+        and spec.input.source_mode == "linked"
+    ):
         blockers.append("TXT requires input.source_mode=snapshot and a bare worksheet_ref")
     if spec.route == "restyle_project" and source.suffix.lower() != ".opju":
         blockers.append("restyle_project requires an OPJU input")

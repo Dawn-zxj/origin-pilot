@@ -50,6 +50,8 @@ class GraphStyle(StrictModel):
     font: str = Field(default="Arial", pattern=r"^[\w -]{1,60}$")
     frame: bool = False
     preserve_series: bool = False
+    # Recompute axes and legend from the data of an existing layer on request.
+    auto_layout: bool = False
 
     @model_validator(mode="after")
     def check_style(self):

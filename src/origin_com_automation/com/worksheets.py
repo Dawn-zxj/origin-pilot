@@ -73,6 +73,55 @@ def _format_columns(
 
 class WorksheetOperations(OriginRuntime):
     @_owned_operation
+    def append_analysis_column(
+        self, name: str, label: str, rows: list[int], values: list[float]
+    ) -> ResultEnvelope:
+        """Append a new, editable column without closing gaps in the source rows."""
+        if not rows or len(rows) != len(values) or min(rows) < 0:
+            return ResultEnvelope.fail("ANALYSIS_OUTPUT_INVALID", "No aligned result rows")
+
+        def prepare() -> ResultEnvelope:
+            sheet = _resolve_worksheet(self._require_app(), name)
+            for i in range(int(sheet.Cols)):
+                col = _worksheet_column(sheet, i)
+                if any(
+                    str(safe_attr(col, attr, "")).strip().casefold() == label.casefold()
+                    for attr in ("Name", "LongName")
+                ):
+                    return ResultEnvelope.fail("OUTPUT_EXISTS", f"Column already exists: {label}")
+            return ResultEnvelope.ok({"index": int(sheet.Cols)})
+
+        checked = self._submit(prepare)
+        if not checked.success:
+            return checked
+        index = checked.data["index"]
+        block: list[list[Any]] = [[None] for _ in range(max(rows) + 1)]
+        for row, value in zip(rows, values, strict=True):
+            block[row][0] = value
+        written = self.write_worksheet(name, block, column=index)
+        if not written.success:
+            return written
+
+        def finish() -> ResultEnvelope:
+            sheet = _resolve_worksheet(self._require_app(), name)
+            col = _worksheet_column(sheet, index)
+            col.LongName = label
+            if col.LongName != label:
+                return ResultEnvelope.fail("COLUMN_LABEL_UNCONFIRMED", label)
+            sheet.Execute(f"wks.col{index + 1}.width={min(42, max(18, len(label) + 3))};")
+            return ResultEnvelope.ok(
+                {
+                    "index": index,
+                    "label": label,
+                    "count": len(values),
+                    "worksheet": name,
+                    "editable": True,
+                }
+            )
+
+        return self._submit(finish)
+
+    @_owned_operation
     def set_column_formula(
         self,
         *,
@@ -205,7 +254,11 @@ class WorksheetOperations(OriginRuntime):
                             "Origin did not preserve the calculated column label",
                         )
                     data = _apply_formula(app, target_column, plan)
-                except (LookupError, NativeValidationError, TransformValidationError) as exc:
+                except (
+                    LookupError,
+                    NativeValidationError,
+                    TransformValidationError,
+                ) as exc:
                     return ResultEnvelope.fail(
                         getattr(exc, "code", "WORKSHEET_TRANSFORM_INVALID"),
                         str(exc),
@@ -358,7 +411,11 @@ class WorksheetOperations(OriginRuntime):
             # the requested rectangle. A partial SetData truncates tails in 9.8.
             if preserved_cell_count:
                 merged = _readback_matrix(
-                    sheet, row=0, column=column, rows=initial_rows, columns=existing_width
+                    sheet,
+                    row=0,
+                    column=column,
+                    rows=initial_rows,
+                    columns=existing_width,
                 )
                 if len(merged) != initial_rows or any(
                     len(item) != existing_width for item in merged
@@ -382,7 +439,11 @@ class WorksheetOperations(OriginRuntime):
             if initial_columns < column + width:
                 sheet.Cols = column + width
             formats = _format_columns(
-                sheet, merged, column, width, partial=existing_width if preserved_rows else 0
+                sheet,
+                merged,
+                column,
+                width,
+                partial=existing_width if preserved_rows else 0,
             )
             set_result = sheet.SetData(merged, 0, column)
             base_data = {
