@@ -35,6 +35,11 @@ async def exercise(session, folder):
             {
                 "id": "plot",
                 "graph_type": "scatter",
+                "style": {
+                    "theme": "paper",
+                    "x": {"title": "Time", "unit": "s"},
+                    "y": {"title": "Current", "unit": "mA", "limits": [0, 8], "step": 2},
+                },
                 "roles": {"worksheet": "[Example]Sheet1", "x": 0, "y": 1},
             }
         ],
@@ -44,6 +49,7 @@ async def exercise(session, folder):
         },
         "qa": {
             "minimum_rows": 4,
+            "expected_colors": ["#0072B2"],
             "critical_columns": ["A", "B"],
             "reopen_project": True,
         },
@@ -68,11 +74,15 @@ async def exercise(session, folder):
     if (
         not result["analyses"]["fit"]["native_operation_created"]
         or "reopen" not in result["completed_stages"]
+        or result["styles"]["plot"]["axes"]["y"] != [0, 8, 2]
+        or result["qa"]["previews"][0]["blank"]
     ):
         raise RuntimeError(result)
     if opju.stat().st_size <= 64 or not png.read_bytes().startswith(b"\x89PNG"):
         raise RuntimeError("Missing or invalid output")
-    print("Verified", result["completed_stages"], result["qa"])
+    if any(folder.glob(".origin-*.opju")):
+        raise RuntimeError("A temporary reopen copy remains after shutdown")
+    print("Verified", result["completed_stages"], result["styles"], result["stage_ms"])
 
 
 async def main():

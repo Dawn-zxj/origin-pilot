@@ -14,6 +14,8 @@ from ..contracts import Artifact, ResultEnvelope
 from ..graphs.catalog import GraphCatalogError, validate_graph_request
 from ..graphs.layout import GraphLayoutError, build_layout_plan
 from ..graphs.preview import inspect_png
+from ..graphs.style import GraphStyle
+from .graph_style import apply_style, prepare_style
 from ..graphs.templates import GraphTemplateError, apply_template_plan
 from ..native.common import NativeValidationError, RangeRef, labtalk_range
 from ..native.formulas import column_letters
@@ -25,6 +27,7 @@ from ..services.exports import (
     validate_export_path,
 )
 from ..services.graphs import build_graph_spec
+from ..services.svg_text import format_svg_text
 from ..services.watermarks import inspect_export_watermark
 from .constants import (
     ORIGIN_CREATE_HIDDEN,
@@ -88,6 +91,7 @@ class GraphOperations(OriginRuntime):
         roles: Mapping[str, Any],
         graph_name: str | None = None,
         allow_unverified: bool = False,
+        style: GraphStyle | None = None,
     ) -> ResultEnvelope:
         try:
             catalog_entry = validate_graph_request(graph_type, roles)
@@ -108,6 +112,11 @@ class GraphOperations(OriginRuntime):
                 y_columns=y_columns,
                 label_column=roles.get("label"),
                 graph_name=graph_name,
+                **({"options": {"style": style}} if style else {}),
+            )
+        if style:
+            return ResultEnvelope.fail(
+                "INVALID_GRAPH_OPTIONS", "Style requires a verified worksheet graph"
             )
         if not allow_unverified:
             return ResultEnvelope.fail(
@@ -307,7 +316,7 @@ class GraphOperations(OriginRuntime):
                 "pixel_metrics": metrics,
             },
             artifacts=exported.artifacts,
-            warnings=exported.warnings,
+            warnings=[*exported.warnings, *metrics.get("warnings", [])],
             duration_ms=exported.duration_ms,
             origin_version=exported.origin_version,
         )
@@ -325,6 +334,12 @@ class GraphOperations(OriginRuntime):
         options: dict[str, Any] | None = None,
     ) -> ResultEnvelope:
         try:
+            raw_style = (options or {}).get("style")
+            style = GraphStyle.model_validate(raw_style) if raw_style is not None else None
+            if style:
+                style.check_count(len(y_columns))
+                if graph_type == "multi_layer":
+                    raise ValueError("Style each existing layer separately for multi_layer")
             spec = build_graph_spec(
                 graph_type=graph_type,
                 x_column=str(x_column),
@@ -346,6 +361,9 @@ class GraphOperations(OriginRuntime):
             y_indices = [_column_index(sheet, value) for value in y_columns]
             label_column_obj = (
                 _worksheet_column(sheet, label_column) if label_column is not None else None
+            )
+            prepared = (
+                prepare_style(style, sheet, x_index, y_indices, spec.graph_type) if style else None
             )
             template = str(spec.options.get("template", "Origin"))
             created_name = app.CreatePage(
@@ -396,6 +414,11 @@ class GraphOperations(OriginRuntime):
                 "y_columns": y_columns,
                 "label_column": label_column,
                 "layers_created": len(y_indices) if multi_layer else 1,
+                **(
+                    {"style": apply_style(app, layer, style, prepared, spec.graph_type)}
+                    if style
+                    else {}
+                ),
             }
 
         return self._submit(create)
@@ -409,6 +432,19 @@ class GraphOperations(OriginRuntime):
         labtalk: str | None = None,
     ) -> ResultEnvelope:
         try:
+            if options.get("style") is not None:
+                if len(options) > 1 or labtalk:
+                    raise ValueError(
+                        "Apply style separately from binding, categorical or raw graph commands"
+                    )
+                style = GraphStyle.model_validate(options["style"])
+
+                def restyle():
+                    app = self._require_app()
+                    layer = _resolve_graph_layer(app, graph_name)
+                    return {"graph_name": graph_name, "style": apply_style(app, layer, style)}
+
+                return self._submit(restyle, stage="style")
             commands = _graph_configuration_commands(options, labtalk)
             data_binding = normalize_graph_data_binding(options.get("data_binding"))
             categorical_style = normalize_categorical_style(options.get("categorical_style"))
@@ -573,11 +609,14 @@ class GraphOperations(OriginRuntime):
         output_path: str,
         export_format: str,
         overwrite: str = "skip",
+        repair_text_overlines: bool = False,
     ) -> ResultEnvelope:
         try:
             fmt = normalize_export_format(export_format)
         except ValueError as exc:
             return ResultEnvelope.fail("UNSUPPORTED_EXPORT", str(exc))
+        if repair_text_overlines and fmt != "svg":
+            return ResultEnvelope.fail("INVALID_EXPORT_FORMAT", "Text overline repair requires SVG")
         if fmt == "svg" and not _origin_version_at_least(self._origin_version, (9, 85)):
             return ResultEnvelope.fail(
                 "UNSUPPORTED_EXPORT_FOR_VERSION",
@@ -638,12 +677,28 @@ class GraphOperations(OriginRuntime):
                         data={**data, "path": str(diagnostic)},
                         artifacts=[Artifact(str(diagnostic), "watermarked_graph_export")],
                     )
+                if repair_text_overlines:
+                    if watermark["status"] != "not_detected" or not (
+                        self._origin_version or ""
+                    ).startswith("10.1."):
+                        data["hidden_overbars"] = 0
+                    else:
+                        data["hidden_overbars"] = format_svg_text(rendered)
+                        validate_export_path(rendered, kind=fmt)
                 actual = publish_export(rendered, target, overwrite)
         except FileExistsError as exc:
             return ResultEnvelope.fail("OUTPUT_EXISTS", str(exc))
         except (OSError, ValueError, SyntaxError) as exc:
             return ResultEnvelope.fail("EXPORT_VALIDATION_FAILED", str(exc))
         warnings = list(result.warnings)
+        if data.get("hidden_overbars"):
+            warnings.append(
+                f"SVG: hid {data['hidden_overbars']} Origin 2024 text overlines. Check intentional math bars."
+            )
+        elif (self._origin_version or "").startswith("10.1."):
+            warnings.append(
+                "Check for unexpected lines above titles or legend text in Origin 2024 exports (OriginLab FAQ-1203)."
+            )
         if watermark["status"] == "indeterminate":
             warnings.append(
                 "Watermark inspection was inconclusive. Review the exported graph visually."

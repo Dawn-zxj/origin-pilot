@@ -10,6 +10,7 @@ from pydantic import Field, model_validator
 
 from ..com.versions import _origin_version_at_least
 from ..graphs.catalog import GraphCatalogError, validate_graph_request
+from ..graphs.style import GraphStyle
 from ..mcp.schemas import AnalysisExecution
 from ..native.xfunctions import verified_native_analysis_methods
 from ..services.analysis import build_analysis_request
@@ -61,6 +62,7 @@ class FigureAnalysis(AnalysisExecution):
 
 
 class FigurePlot(StrictModel):
+    style: GraphStyle | None = None
     id: str
     graph_type: str
     roles: dict[str, str | int | list[str | int]]
@@ -69,6 +71,7 @@ class FigurePlot(StrictModel):
 
 
 class FigureExport(StrictModel):
+    repair_text_overlines: bool | None = None
     graph_id: str
     path: str
     format: Literal["png", "tiff", "pdf", "svg"]
@@ -154,12 +157,33 @@ def _check_operations(
 
     plot_capabilities: dict[str, str] = {}
     for plot in spec.plots:
+        if plot.graph_type == "existing":
+            if (
+                spec.route != "restyle_project"
+                or set(plot.roles) != {"graph"}
+                or not isinstance(plot.roles.get("graph"), str)
+                or not str(plot.roles["graph"]).strip()
+                or plot.graph_name
+            ):
+                blockers.append(
+                    f"plot {plot.id}: existing requires restyle_project and only a graph role"
+                )
+            plot_capabilities[plot.id] = "existing"
+            continue
         try:
             entry = validate_graph_request(plot.graph_type, plot.roles)
         except GraphCatalogError as exc:
             blockers.append(f"plot {plot.id}: {exc}")
             continue
         plot_capabilities[plot.id] = entry["status"]
+        if plot.style:
+            if entry["status"] != "verified":
+                blockers.append(f"plot {plot.id}: style requires a verified XY graph")
+            try:
+                ys = plot.roles.get("y")
+                plot.style.check_count(len(ys) if isinstance(ys, list) else 1)
+            except ValueError as exc:
+                blockers.append(f"plot {plot.id}: {exc}")
         if entry["input_kind"] == "worksheet":
             reference = plot.roles.get("worksheet")
             if reference is not None:
@@ -197,6 +221,8 @@ def _check_exports(
     seen_paths = {source, output}
     for export in spec.outputs.exports:
         path = Path(export.path).expanduser().resolve()
+        if export.repair_text_overlines and export.format != "svg":
+            blockers.append("repair_text_overlines requires SVG")
         if export.graph_id not in plot_ids:
             blockers.append(f"export references unknown graph id: {export.graph_id}")
         if path.suffix.lower() not in export_suffixes(export.format):
@@ -264,6 +290,7 @@ def compile_figure_spec(
     if spec.route == "data_to_project" and source.suffix.lower() not in {
         ".csv",
         ".tsv",
+        ".txt",
         ".xls",
         ".xlsx",
         ".xlsm",
@@ -308,6 +335,7 @@ def compile_figure_spec(
         "warnings": warnings,
         "stages": _stages(spec),
         "plot_capabilities": plot_capabilities,
+        "styles": {p.id: p.style.model_dump(exclude_none=True) for p in spec.plots if p.style},
         "execution_modes": {
             "source_mode": spec.input.source_mode,
             "analysis_backends": sorted({item.backend for item in spec.analyses}),

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.1 — Unreleased
+
+- Share optional scientific graph styles across direct tools and FigureSpec. Restyle existing
+  layers by reference and report numeric axis readback, sampled legend placement and stage timings.
+- Inspect PNG exports by strips, reuse the watermark result and report margin and contrast risks.
+  Origin 2024 SVG exports support opt-in, reversible display of plain text without stray overbars.
+- Clear failed worker frames on the STA and stop the exit timer before the first shutdown attempt.
+- See [usage, compatibility and test notes](docs/STYLE-0.5.1.md).
+
 ## 0.5.0 — Unreleased
 
 - Split the Origin controller into adapters for one shared STA session. Cancel stale queued

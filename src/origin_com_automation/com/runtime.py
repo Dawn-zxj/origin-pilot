@@ -42,7 +42,7 @@ SINGLE_INSTANCE_PROGIDS = {"Origin.ApplicationSI", "Origin.ApplicationCOMSI"}
 
 OWNED_INSTANCE_PROGID = "Origin.Application"
 ORIGIN_DISABLE_SAVE_PROMPT_SCRIPT = "doc -s;"
-ORIGIN_DELAYED_EXIT_SCRIPT = "def timerproc { exit; } timer 3;"
+ORIGIN_DELAYED_EXIT_SCRIPT = "def timerproc { timer -k; exit; } timer 3;"
 
 
 HRESULT_ERROR_CODES = {

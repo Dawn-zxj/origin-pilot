@@ -333,7 +333,7 @@ def test_graph_expansion_tools_have_explicit_roles_and_safety_gates():
     tools = asyncio.run(create_server(controller=FakeController()).list_tools())
     schemas = {tool.name: tool.inputSchema for tool in tools}
     create = schemas["origin_create_graph"]["properties"]
-    assert set(create) == {"graph_type", "roles", "graph_name", "allow_unverified"}
+    assert set(create) == {"graph_type", "roles", "graph_name", "allow_unverified", "style"}
     assert create["allow_unverified"]["default"] is False
     template = schemas["origin_apply_graph_template"]["properties"]
     assert "expected_sha256" in template

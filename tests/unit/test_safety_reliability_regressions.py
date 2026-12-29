@@ -325,7 +325,7 @@ def test_shutdown_fails_when_the_confirmed_owned_pid_does_not_exit():
     assert app.exit_calls == 0
     assert app.execute_scripts[-2:] == [
         "doc -s;",
-        "def timerproc { exit; } timer 3;",
+        "def timerproc { timer -k; exit; } timer 3;",
     ]
     assert result.success is False
     assert result.error_code == "SHUTDOWN_UNCONFIRMED"

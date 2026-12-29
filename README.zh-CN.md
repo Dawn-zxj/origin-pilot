@@ -14,7 +14,7 @@
 </p>
 <p align="center"><a href="README.md">English</a> | <strong>简体中文</strong></p>
 
-> **本地预览版 0.5.0+refactor.1** · [安装方式、实机验证和已知限制](docs/REFACTOR-0.5.0.md)。下文的公开发布链接仍指向稳定版 0.2.3。
+> **本地预览版 0.5.1+style.1** · [绘图示例与工作流](docs/STYLE-0.5.1.md) · [安装方式、实机验证和已知限制](docs/REFACTOR-0.5.0.md)。下文的公开发布链接仍指向稳定版 0.2.3。
 
 <!-- section:what-it-does -->
 ## 它能做什么

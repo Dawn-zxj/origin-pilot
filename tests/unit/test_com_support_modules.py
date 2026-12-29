@@ -48,7 +48,7 @@ def test_graph_support_preserves_normalization_and_command_generation():
     }
     assert graph_support.graph_configuration_commands(
         {"x_scale": "log10", "legend": False}, None
-    ) == ["layer.x.type=2;", "legend -d;"]
+    ) == ["layer.x.type=2;", "label -r legend;"]
     with pytest.raises(ValueError, match="Unsupported graph options"):
         graph_support.graph_configuration_commands({"unknown": True}, None)
 

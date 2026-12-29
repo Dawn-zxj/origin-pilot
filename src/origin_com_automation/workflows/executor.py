@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from pathlib import Path
+from time import perf_counter
+from uuid import uuid4
 from typing import Any, Callable
 
 from ..com.worksheet_support import is_missing_cell
@@ -37,10 +40,10 @@ def _check_rows(values: list[list[Any]], spec: FigureSpec) -> dict[str, Any]:
     return qa
 
 
-def _check_colors(paths: list[str], colors: list[str]) -> dict[str, int]:
+def _check_colors(reports: list[dict], colors: list[str]) -> dict[str, int]:
     counts = dict.fromkeys(colors, 0)
-    for path in paths:
-        pixels = inspect_png(path, expected_colors=colors)["expected_color_pixels"]
+    for report in reports:
+        pixels = report["expected_color_pixels"]
         for color in counts:
             counts[color] += pixels[color]
     if not all(counts.values()):
@@ -76,7 +79,10 @@ class _FigureRun:
         self.plan = plan
         self.stage = "preflight"
         self.completed = ["preflight"]
+        self.copies: dict[Path, tuple[int, int, int]] = {}
         self.graphs: dict[str, str] = {}
+        self.timings: dict[str, float] = {}
+        self.watermarks: dict[str, dict] = {}
         self.outcome: dict[str, Any] = {
             "success": False,
             "digest": plan["digest"],
@@ -85,6 +91,8 @@ class _FigureRun:
             "artifacts": [],
             "warnings": list(plan["warnings"]),
             "graph_names": self.graphs,
+            "stage_ms": self.timings,
+            "styles": {},
             "analyses": {},
         }
 
@@ -110,9 +118,12 @@ class _FigureRun:
         finally:
             if started:
                 try:
-                    self.run("shutdown", self.controller.shutdown)
+                    stopped = self.run("shutdown", self.controller.shutdown)
+                    if self.outcome["success"] and stopped.get("exit_confirmed"):
+                        self.clean_copies()
                 except Exception as exc:
                     self.record_failure(exc)
+        self.outcome["warnings"] = list(dict.fromkeys(self.outcome["warnings"]))
         return self.outcome
 
     def run(
@@ -120,7 +131,13 @@ class _FigureRun:
     ) -> dict[str, Any]:
         self.stage = name
         self.context.stage(name, mutation=name != "qa")
-        result = method(*args, **kwargs)
+        started = perf_counter()
+        try:
+            result = method(*args, **kwargs)
+        finally:
+            self.timings[name] = round(
+                self.timings.get(name, 0) + (perf_counter() - started) * 1000, 2
+            )
         self.outcome["artifacts"].extend(item.to_dict() for item in result.artifacts)
         self.outcome["warnings"].extend(result.warnings)
         if not result.success:
@@ -147,11 +164,38 @@ class _FigureRun:
         else:
             self.outcome.update(error, success=False)
 
+    def open_copy(self, stage: str, path: str) -> None:
+        # Keep relative connector paths valid. Only this run knows the exact scratch name.
+        source = Path(path)
+        working = source.with_name(f".origin-{uuid4().hex}.opju")
+        data = self.run(
+            stage, self.controller.open_project, source_path=path, working_copy_path=str(working)
+        )
+        if data.get("working_copy_exists") and data.get("working_copy_path") == str(working):
+            info = working.stat()
+            self.copies[working] = (info.st_ino, info.st_size, info.st_mtime_ns)
+
+    def clean_copies(self) -> None:
+        removed = set()
+        for path, identity in self.copies.items():
+            try:
+                info = path.stat()
+                if (info.st_ino, info.st_size, info.st_mtime_ns) != identity:
+                    self.outcome["warnings"].append(f"Retained changed project copy: {path}")
+                    continue
+                path.unlink()
+                removed.add(str(path))
+            except OSError as exc:
+                self.outcome["warnings"].append(f"Could not remove project copy: {exc}")
+        self.outcome["artifacts"] = [
+            a for a in self.outcome["artifacts"] if a.get("path") not in removed
+        ]
+
     def load_input(self) -> str:
         source = self.spec.input
         requested = (source.worksheet_ref or "").strip()
         if self.spec.route == "restyle_project":
-            self.run("input", self.controller.open_project, source_path=self.plan["resolved_input"])
+            self.open_copy("input", self.plan["resolved_input"])
             return requested
         imported = self.run(
             "connector" if source.source_mode == "linked" else "input",
@@ -203,14 +247,26 @@ class _FigureRun:
             roles = dict(plot.roles)
             if "worksheet" in roles or self.plan["plot_capabilities"][plot.id] == "verified":
                 roles["worksheet"] = resolve(roles.get("worksheet"))
-            graph = self.run(
-                "plot",
-                self.controller.create_graph,
-                graph_type=plot.graph_type,
-                roles=roles,
-                graph_name=plot.graph_name,
-                allow_unverified=plot.allow_unverified,
-            )
+            if plot.graph_type == "existing":
+                graph = self.run(
+                    "plot",
+                    self.controller.configure_graph,
+                    graph_name=roles["graph"],
+                    options={"style": plot.style} if plot.style else {},
+                )
+            else:
+                graph = self.run(
+                    "plot",
+                    self.controller.create_graph,
+                    graph_type=plot.graph_type,
+                    roles=roles,
+                    graph_name=plot.graph_name,
+                    allow_unverified=plot.allow_unverified,
+                    **({"style": plot.style} if plot.style else {}),
+                )
+            if graph.get("style"):
+                self.outcome["styles"][plot.id] = graph["style"]
+                self.outcome["warnings"].extend(graph["style"].get("warnings", []))
             graph_name = graph.get("graph_name") or graph.get("graph_id") or plot.graph_name
             if not graph_name and any(
                 export.graph_id == plot.id for export in self.spec.outputs.exports
@@ -237,19 +293,20 @@ class _FigureRun:
                 graph_name=self.graphs[export.graph_id],
                 output_path=path,
                 export_format=export.format,
+                **({"repair_text_overlines": True} if export.repair_text_overlines else {}),
                 overwrite="replace" if replace else "skip",
             )
+            if "hidden_overbars" in exported:
+                self.outcome.setdefault("svg_text_repairs", {})[path] = exported["hidden_overbars"]
             if export.format == "png":
                 png_paths.append(exported.get("path") or path)
+                if "watermark" in exported:
+                    self.watermarks[png_paths[-1]] = exported["watermark"]
         return png_paths
 
     def verify(self, worksheet: str, png_paths: list[str]) -> dict[str, Any]:
         if self.spec.qa.reopen_project:
-            self.run(
-                "reopen",
-                self.controller.open_project,
-                source_path=self.plan["resolved_project_output"],
-            )
+            self.open_copy("reopen", self.plan["resolved_project_output"])
         qa: dict[str, Any] = {}
         if worksheet:
             table = self.run("qa", self.controller.read_worksheet, worksheet, data_format="variant")
@@ -258,6 +315,22 @@ class _FigureRun:
             self.stage = "qa"
             self.context.stage("qa", mutation=False)
             self.completed.append("qa")
-        if self.spec.qa.expected_colors:
-            qa["expected_color_pixels"] = _check_colors(png_paths, self.spec.qa.expected_colors)
+        if png_paths and (self.spec.qa.expected_colors or self.outcome["styles"]):
+            started = perf_counter()
+            reports = [
+                inspect_png(
+                    path,
+                    expected_colors=self.spec.qa.expected_colors,
+                    watermark=self.watermarks.get(path),
+                )
+                for path in png_paths
+            ]
+            self.timings["pixel_qa"] = round((perf_counter() - started) * 1000, 2)
+            qa["previews"] = reports
+            for report in reports:
+                self.outcome["warnings"].extend(
+                    f"{report['path']}: {w}" for w in report["warnings"]
+                )
+            if self.spec.qa.expected_colors:
+                qa["expected_color_pixels"] = _check_colors(reports, self.spec.qa.expected_colors)
         return qa

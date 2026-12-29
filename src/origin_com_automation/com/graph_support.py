@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -96,27 +97,34 @@ def graph_configuration_commands(options: Mapping[str, Any], labtalk: str | None
         raise ValueError(f"Unsupported graph options: {', '.join(unknown)}")
     commands: list[str] = ["rescale;"] if options.get("rescale") else []
     for axis in ("x", "y"):
+        if f"{axis}_scale" in options:
+            scale = str(options[f"{axis}_scale"]).lower()
+            if scale not in SCALE_TYPES:
+                raise ValueError(f"{axis}_scale must be linear, log10, ln, or log2")
+            commands.append(f"layer.{axis}.type={SCALE_TYPES[scale]};")
+        limits = [float(options[f"{axis}_{k}"]) for k in ("min", "max") if f"{axis}_{k}" in options]
+        if not all(map(math.isfinite, limits)) or (len(limits) == 2 and limits[0] >= limits[1]):
+            raise ValueError(f"{axis} limits must be finite and increasing")
+        if str(options.get(f"{axis}_scale", "linear")).lower() != "linear" and any(
+            v <= 0 for v in limits
+        ):
+            raise ValueError("Logarithmic axes require positive limits")
         if f"{axis}_min" in options:
             commands.append(f"layer.{axis}.from={float(options[f'{axis}_min'])};")
         if f"{axis}_max" in options:
             commands.append(f"layer.{axis}.to={float(options[f'{axis}_max'])};")
         if f"{axis}_tick_step" in options:
             step = float(options[f"{axis}_tick_step"])
-            if step <= 0:
+            if not math.isfinite(step) or step <= 0:
                 raise ValueError(f"{axis}_tick_step must be positive")
             commands.append(f"layer.{axis}.inc={step};")
-        if f"{axis}_scale" in options:
-            scale = str(options[f"{axis}_scale"]).lower()
-            if scale not in SCALE_TYPES:
-                raise ValueError(f"{axis}_scale must be linear, log10, ln, or log2")
-            commands.append(f"layer.{axis}.type={SCALE_TYPES[scale]};")
         if f"{axis}_title" in options:
             flag = "xb" if axis == "x" else "yl"
             commands.append(f"label -{flag} {labtalk_quote(str(options[f'{axis}_title']))};")
     if options.get("legend") is True:
         commands.append("legend;")
     elif options.get("legend") is False:
-        commands.append("legend -d;")
+        commands.append("label -r legend;")
     styles = options.get("plot_styles", [])
     if not isinstance(styles, list):
         raise ValueError("plot_styles must be a list")

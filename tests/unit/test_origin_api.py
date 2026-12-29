@@ -364,7 +364,7 @@ def test_project_copy_and_worksheet_io_use_the_owned_app(tmp_path):
     assert app.exit_calls == 0
     assert app.execute_scripts[-2:] == [
         "doc -s;",
-        "def timerproc { exit; } timer 3;",
+        "def timerproc { timer -k; exit; } timer 3;",
     ]
 
 
@@ -818,7 +818,7 @@ def test_shutdown_exit_schedule_failure_discards_proxy_before_next_start():
     class ExitScheduleFailApp(FakeOriginApp):
         def Execute(self, script):
             super().Execute(script)
-            if script == "def timerproc { exit; } timer 3;":
+            if script == "def timerproc { timer -k; exit; } timer 3;":
                 raise RuntimeError("Exit scheduling failed")
             return True
 

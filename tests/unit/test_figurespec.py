@@ -470,3 +470,42 @@ def test_expected_colors_checked_in_actual_png_exports(tmp_path):
     result = execute_spec(SnapshotController(), spec)
     assert result["error_code"] == "FIGURE_QA_FAILED"
     assert result["data"]["#0000ff"] == 0
+
+
+@pytest.mark.parametrize("exit_confirmed,changed", [(True,False),(False,False),(True,True)])
+def test_restyle_cleans_only_its_unchanged_workflow_copy(tmp_path, exit_confirmed,changed):
+    from pathlib import Path
+    from origin_com_automation.contracts import Artifact
+
+    source=tmp_path/"source.opju"
+    source.write_bytes(b"original")
+    output=tmp_path/"styled.opju"
+    spec=minimal_spec(route="restyle_project",input={"path":str(source)},qa={},
+        plots=[{"id":"g","graph_type":"existing","roles":{"graph":"[Graph1]1"},
+                "style":{"theme":"slides","preserve_series":True}}],
+        outputs={"project_path":str(output)})
+
+    class RestyleController(WorkflowController):
+        def open_project(self,source_path,working_copy_path):
+            self.scratch=Path(working_copy_path)
+            self.scratch.write_bytes(Path(source_path).read_bytes())
+            return ResultEnvelope.ok({"working_copy_exists":True,"working_copy_path":working_copy_path},
+                artifacts=[Artifact(working_copy_path,"origin_project")])
+
+        def configure_graph(self,graph_name,options):
+            assert graph_name=="[Graph1]1" and options["style"].preserve_series
+            return self._ok("configure_graph",graph_name=graph_name,style={"theme":"slides"})
+
+        def shutdown(self):
+            if changed:
+                self.scratch.write_bytes(b"manual edits")
+            return self._ok("shutdown",exit_confirmed=exit_confirmed)
+
+    controller=RestyleController()
+    result=execute_spec(controller,spec)
+    assert result["success"]
+    assert result["styles"]["g"]["theme"]=="slides"
+    assert "plot" in result["stage_ms"]
+    assert controller.scratch.exists()==(changed or not exit_confirmed)
+    assert bool(result["artifacts"])==controller.scratch.exists()
+    assert source.read_bytes()==b"original"

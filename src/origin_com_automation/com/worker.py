@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import traceback
 from concurrent.futures import Future, wait
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -128,7 +129,18 @@ class SerialComWorker:
                         continue
                     job.future.set_result(job.fn())
                 except BaseException as exc:
+                    # A traceback retains the failed adapter's locals (including
+                    # COM proxies). Release them here before handing it to the caller.
+                    current: BaseException | None = exc
+                    seen = set()
+                    while current is not None and id(current) not in seen:
+                        seen.add(id(current))
+                        if current.__traceback__:
+                            traceback.clear_frames(current.__traceback__)
+                        current = current.__cause__ or current.__context__
                     job.future.set_exception(exc)
+                finally:
+                    del job
         finally:
             try:
                 if self._on_stop is not None:

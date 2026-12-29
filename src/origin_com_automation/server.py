@@ -23,6 +23,7 @@ from .contracts import ResultEnvelope
 from .data_inspection import DataInspectionError, inspect_data_source
 from .graphs.catalog import graph_catalog
 from .graphs.palettes import palette_catalog
+from .graphs.style import GraphStyle
 from .graphs.preview import inspect_png
 from .graphs.templates import discover_templates
 from .knowledge import query_knowledge
@@ -540,12 +541,14 @@ def create_server(
         roles: dict[str, str | int | list[str | int]],
         graph_name: str | None = None,
         allow_unverified: bool = False,
+        style: GraphStyle | None = None,
     ) -> ResultEnvelope:
-        """Create a catalog graph from explicit named roles; unverified types require opt-in."""
+        """Create an XY plot with optional paper/slides/compact style. Specialty graphs require opt-in."""
         return active.create_graph(
             graph_type=graph_type,
             roles=roles,
             graph_name=graph_name,
+            **({"style":style} if style else {}),
             allow_unverified=allow_unverified,
         )
 
@@ -624,7 +627,7 @@ def create_server(
         options: GraphConfigurationOptions,
         labtalk: str | None = None,
     ) -> ResultEnvelope:
-        """Configure axes, binding, categorical markers and legend, or explicit LabTalk."""
+        """Apply style alone to an existing graph, or configure axes, bindings, categories and LabTalk."""
         return active.configure_graph(
             graph_name=graph_name,
             options=options.model_dump(exclude_none=True),
@@ -637,13 +640,15 @@ def create_server(
         output_path: str,
         export_format: str,
         overwrite: str = "skip",
+        repair_text_overlines: bool = False,
     ) -> ResultEnvelope:
-        """Export one named graph with an explicit non-interactive overwrite policy and validate the artifact."""
+        """Export a graph. For Origin 2024 SVG only, opt into hiding spurious text lines if no intentional overbars are present."""
         return active.export_graph(
             graph_name=graph_name,
             output_path=output_path,
             export_format=export_format,
             overwrite=overwrite,
+            **({"repair_text_overlines":True} if repair_text_overlines else {}),
         )
 
     @strict_tool(name="origin_plan_figure")

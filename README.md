@@ -14,7 +14,7 @@
 </p>
 <p align="center"><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
 
-> **Local preview 0.5.0+refactor.1** · [Setup, tested workflows and known limits (Chinese)](docs/REFACTOR-0.5.0.md). The release links below still target stable 0.2.3.
+> **Local preview 0.5.1+style.1** · [Graph styles and examples](docs/STYLE-0.5.1.md) · [Setup, tested workflows and known limits (Chinese)](docs/REFACTOR-0.5.0.md). The release links below still target stable 0.2.3.
 
 <!-- section:what-it-does -->
 ## What It Does

@@ -66,6 +66,13 @@ Unknown arguments are rejected. Unless a tool says otherwise, results use a comm
 
 ## Graphs And Export
 
+For numeric XY charts, [graph styles](STYLE-0.5.1.md) combine typography, palette, axis
+limits and legend placement. Use the style field on a FigureSpec plot or origin_create_graph,
+and options.style on origin_create_plot or origin_configure_graph. Existing layers can be
+referenced in restyle_project via the existing graph type. Review stage_ms, styles, qa.previews
+and warnings in the completed task. On confirmed successful shutdown the workflow removes
+its unchanged scratch copies. Explicit interactive project copies are retained.
+
 | Tool | Purpose |
 |---|---|
 | `origin_create_plot` | Create a typed graph from one X column, one or more Y columns, and an optional label column. |

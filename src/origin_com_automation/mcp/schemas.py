@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
+from ..graphs.style import GraphStyle
 from ..utils.runtime import StrictModel
 
 
@@ -108,6 +109,7 @@ class AnalysisFilter(StrictOptions):
 
 
 class CreatePlotOptions(StrictOptions):
+    style: GraphStyle | None = None
     template: str | None = None
 
 
@@ -170,6 +172,7 @@ class CategoricalLegendOptions(StrictOptions):
 
 
 class GraphConfigurationOptions(StrictOptions):
+    style: GraphStyle | None = None
     x_min: float | None = None
     x_max: float | None = None
     y_min: float | None = None
