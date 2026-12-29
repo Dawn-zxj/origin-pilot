@@ -118,16 +118,15 @@ def test_release_metadata_and_brand_assets_are_consistent():
         assert (root / asset_path.removeprefix("./")).is_file()
 
 
-def test_v023_readmes_identify_the_release_and_link_its_validation_record():
-    root = Path(__file__).resolve().parents[2]
-    validation_link = re.compile(
-        r"\[[^\]]+\]\(docs/VALIDATION-0\.2\.3\.md(?:#[^)]+)?\)"
-    )
+def test_readmes_link_latest_release_and_current_validation_record():
+    import tomllib
 
+    root = Path(__file__).resolve().parents[2]
+    version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     for readme_name in ("README.md", "README.zh-CN.md"):
         readme = (root / readme_name).read_text(encoding="utf-8")
-        assert "0.2.3" in readme
-        assert validation_link.search(readme)
+        assert "/releases/latest" in readme
+        assert f"](docs/VALIDATION-{version}.md)" in readme
 
 
 def test_v023_release_document_set_exists():
