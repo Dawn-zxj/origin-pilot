@@ -1,7 +1,7 @@
 {
   "name": "origin-automation-marketplace",
   "interface": {
-    "displayName": "Origin Automation Marketplace"
+    "displayName": "Origin Pilot"
   },
   "plugins": [
     {

@@ -3,7 +3,7 @@ name: origin-automation
 description: Use when Codex needs to inspect or control OriginLab on Windows through COM, including OPJU projects, worksheets, numerical analysis, LabTalk, graph creation, or graph export.
 ---
 
-# Origin Automation
+# Origin Pilot
 
 Use the Origin MCP tools. Preserve the user's data, method, scan direction, row selection and requested output. Ask only about unresolved scientific choices or destructive changes. Use returned object references throughout.
 

@@ -117,21 +117,21 @@ def _assert_badge_destinations(
     import tomllib
 
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]["version"]
-    assert "github/v/release/Dawn-zxj/origin-com-automation" in badges["version"]["image"]
+    assert "github/v/release/Dawn-zxj/origin-pilot" in badges["version"]["image"]
     assert "/releases/tag/" not in text
     assert "marketplace" not in "".join(b["label"].lower() for b in badges.values())
     version_target = urlsplit(badges["version"]["target"])
     assert version_target.scheme.casefold() == "https"
     assert version_target.netloc.casefold() == "github.com"
     assert version_target.path.rstrip("/").casefold() == (
-        "/dawn-zxj/origin-com-automation/releases/latest"
+        "/dawn-zxj/origin-pilot/releases/latest"
     )
 
     gates_target = urlsplit(badges["build"]["target"])
     assert gates_target.scheme.casefold() == "https"
     assert gates_target.netloc.casefold() == "github.com"
     assert gates_target.path.rstrip("/").casefold() == (
-        "/dawn-zxj/origin-com-automation/actions/workflows/unit-tests.yml"
+        "/dawn-zxj/origin-pilot/actions/workflows/unit-tests.yml"
     )
 
     anchors = _document_anchors(text)
@@ -232,7 +232,7 @@ def test_readmes_include_a_six_field_request_template_and_four_prompt_scenarios(
 
 def test_readmes_document_marketplace_install_and_update_commands():
     commands = (
-        "codex plugin marketplace add Dawn-zxj/origin-com-automation --ref marketplace",
+        "codex plugin marketplace add Dawn-zxj/origin-pilot --ref marketplace",
         "codex plugin add origin-com-automation@origin-automation-marketplace",
         "codex plugin marketplace upgrade origin-automation-marketplace",
     )

@@ -1,3 +1,3 @@
-"""Safe Origin COM automation for Codex."""
+"""Origin Pilot for Codex."""
 
-__version__ = "0.6.2"
+__version__ = "0.6.3"

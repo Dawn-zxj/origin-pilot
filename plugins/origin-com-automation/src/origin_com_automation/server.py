@@ -837,7 +837,7 @@ def create_server(
         return active.shutdown()
 
     return FastMCP(
-        "Origin COM Automation",
+        "Origin Pilot",
         json_response=True,
         tools=registered_tools,
         lifespan=lifespan,

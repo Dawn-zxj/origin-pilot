@@ -1,4 +1,4 @@
-# Origin COM Automation User Guide
+# Origin Pilot User Guide
 
 This guide helps an Origin user give Codex enough information to produce an editable, reviewable
 result. You do not need to know COM or MCP. For installation, start with the

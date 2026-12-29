@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="assets/origin-automation-logo.png" width="84" alt="Origin COM Automation logo">
+  <img src="assets/origin-automation-logo.png" width="84" alt="Origin Pilot logo">
 </p>
-<h1 align="center">Origin COM Automation</h1>
-<p align="center">From a spreadsheet to an editable Origin project, in one Codex conversation.</p>
+<h1 align="center">Origin Pilot</h1>
+<p align="center">An MCP-powered AI assistant for scientific plotting and data analysis in Origin.</p>
 <p align="center">
-  <a href="https://github.com/Dawn-zxj/origin-com-automation/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/Dawn-zxj/origin-com-automation?label=Latest%20Release&amp;color=1747CA"></a>
-  <a href="https://github.com/Dawn-zxj/origin-com-automation/actions/workflows/unit-tests.yml"><img alt="Build status" src="https://github.com/Dawn-zxj/origin-com-automation/actions/workflows/unit-tests.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/Dawn-zxj/origin-pilot/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/Dawn-zxj/origin-pilot?label=Latest%20Release&amp;color=1747CA"></a>
+  <a href="https://github.com/Dawn-zxj/origin-pilot/actions/workflows/unit-tests.yml"><img alt="Build status" src="https://github.com/Dawn-zxj/origin-pilot/actions/workflows/unit-tests.yml/badge.svg?branch=main"></a>
   <a href="#requirements"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0078D4"></a>
   <a href="#requirements"><img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB"></a>
-  <a href="docs/VALIDATION-0.6.2.md"><img alt="Origin verified 2024" src="https://img.shields.io/badge/Origin_verified-2024-CA491C"></a>
+  <a href="docs/VALIDATION-0.6.3.md"><img alt="Origin verified 2024" src="https://img.shields.io/badge/Origin_verified-2024-CA491C"></a>
   <a href="#installation"><img alt="Codex Plugin" src="https://img.shields.io/badge/Codex-Plugin-111111"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2E7D6E"></a>
 </p>
@@ -125,9 +125,11 @@ For more request patterns and critical paths, see the [User Guide](docs/USER-GUI
 Check the [requirements](#requirements), then run these commands in PowerShell to install the latest release.
 
 ```powershell
-codex plugin marketplace add Dawn-zxj/origin-com-automation --ref marketplace
+codex plugin marketplace add Dawn-zxj/origin-pilot --ref marketplace
 codex plugin add origin-com-automation@origin-automation-marketplace
 ```
+
+Origin Pilot was previously called Origin COM Automation. The plugin ID and MCP server key remain `origin-com-automation` for compatibility with existing installations.
 
 Start a new Codex task after installation so the task loads the plugin's current tools and icon.
 
@@ -139,7 +141,7 @@ codex plugin add origin-com-automation@origin-automation-marketplace
 ```
 
 For manual installation, download the plugin ZIP from
-[Latest Release](https://github.com/Dawn-zxj/origin-com-automation/releases/latest),
+[Latest Release](https://github.com/Dawn-zxj/origin-pilot/releases/latest),
 extract it, run `scripts\bootstrap.ps1`, and install that local plugin directory in Codex.
 
 <a id="requirements"></a>
@@ -197,7 +199,7 @@ New workbooks open inside the project with long names, units, comments and colum
 
 The plugin never treats “no exception” as proof that a scientific result is correct. Check
 `origin_capabilities` for the detected Origin version and the
-[validation record](docs/VALIDATION-0.6.2.md) for exact evidence.
+[validation record](docs/VALIDATION-0.6.3.md) for exact evidence.
 
 Origin 2024 can draw extra lines above text. The gallery uses the optional SVG export flag `repair_text_overlines`. Leave it off for intentional mathematical overbars. It does not change the OPJU or native PNG.
 
@@ -256,6 +258,6 @@ The software is provided under the [MIT License](LICENSE), without warranty of a
 - [User Guide](docs/USER-GUIDE.md)
 - [Complete Tool Reference](docs/TOOL-REFERENCE.md)
 - [Architecture And Safety](docs/ARCHITECTURE.md)
-- [Validation notes](docs/VALIDATION-0.6.2.md)
+- [Validation notes](docs/VALIDATION-0.6.3.md)
 - [References And Attribution](docs/REFERENCES.md)
 - [MIT License](LICENSE)
