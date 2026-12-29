@@ -1,8 +1,62 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect x="16" y="16" width="480" height="480" rx="108" fill="#FFFFFF"/>
-  <rect x="72" y="72" width="368" height="368" rx="38" fill="#EEF1F3"/>
-  <path d="M144 158 L144 346 L378 346" fill="none" stroke="#252B33" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M164 316 C190 308 203 274 228 258 C255 241 277 220 307 207 C330 197 348 184 370 174" fill="none" stroke="#DF5B3F" stroke-width="18" stroke-linecap="round"/>
-  <circle cx="228" cy="258" r="18" fill="#278F7A" stroke="#FFFFFF" stroke-width="8"/>
-  <circle cx="307" cy="207" r="18" fill="#278F7A" stroke="#FFFFFF" stroke-width="8"/>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Origin COM Automation</title>
+  <desc id="desc">Five data points on a blue double peak cross an orange-red O over a plotting grid.</desc>
+  <defs>
+    <linearGradient id="ring" x1="28%" y1="0%" x2="60%" y2="100%">
+      <stop stop-color="#E85150"/>
+      <stop offset="1" stop-color="#F68846"/>
+    </linearGradient>
+    <linearGradient id="trace">
+      <stop stop-color="#0997FA"/>
+      <stop offset=".7" stop-color="#1747CA"/>
+      <stop offset="1" stop-color="#1D6FF2"/>
+    </linearGradient>
+    <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#1978FF" stop-opacity=".68"/>
+      <stop offset="1" stop-color="#42BDFF" stop-opacity=".14"/>
+    </linearGradient>
+    <radialGradient id="shadow" gradientUnits="userSpaceOnUse" cx="256" cy="261" r="199">
+      <stop offset="0.8" stop-color="#40273B" stop-opacity="0"/>
+      <stop offset="0.900" stop-color="#40273B" stop-opacity="0.065"/>
+      <stop offset="0.960" stop-color="#40273B" stop-opacity="0.187"/>
+      <stop offset="1" stop-color="#40273B" stop-opacity="0.34"/>
+    </radialGradient>
+    <clipPath id="rim">
+      <circle cx="256" cy="256" r="232"/>
+    </clipPath>
+    <clipPath id="plot">
+      <circle cx="256" cy="256" r="197"/>
+    </clipPath>
+    <path id="peaks" d="M64 336 C120 336 113 230 168 230
+                        C203 230 209 270 240 270
+                        C278 270 277 145 320 145
+                        C379 145 358 336 448 336"/>
+    <g id="samples">
+      <circle cx="64" cy="336" r="24"/>
+      <circle cx="168" cy="230" r="24"/>
+      <circle cx="240" cy="270" r="24"/>
+      <circle cx="320" cy="145" r="24"/>
+      <circle cx="448" cy="336" r="24"/>
+    </g>
+  </defs>
+
+  <circle cx="256" cy="256" r="213" fill="#FFFFFF"/>
+  <g clip-path="url(#plot)" fill="none">
+    <path stroke="#BCD6F6" stroke-width="5"
+          d="M96 0V512 M176 0V512 M256 0V512 M336 0V512 M416 0V512
+             M0 96H512 M0 176H512 M0 256H512 M0 416H512"/>
+    <circle cx="256" cy="256" r="197" fill="url(#shadow)"/>
+    <use xlink:href="#peaks" fill="url(#area)"/>
+    <path stroke="#6893D2" stroke-width="8" d="M0 336H512 M176 336v15 M256 336v15 M336 336v15"/>
+  </g>
+  <circle cx="256" cy="256" r="213" fill="none" stroke="url(#ring)" stroke-width="38"/>
+
+  <g clip-path="url(#rim)" fill="none" stroke-linecap="round">
+    <use xlink:href="#peaks" stroke="#FFFFFF" stroke-width="42"/>
+    <use xlink:href="#samples" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="16"/>
+    <use xlink:href="#peaks" stroke="url(#trace)" stroke-width="26"/>
+    <use xlink:href="#samples" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="10"/>
+    <use xlink:href="#samples" fill="#123685"/>
+  </g>
 </svg>

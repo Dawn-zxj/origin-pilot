@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- Update the plugin and composer icons with a double-peak plot and matching README colors.
+- Render both PNG sizes from one SVG master. Runtime behavior is unchanged.
+
 ## 0.6.0
 
 - Keep independent samples intact, handle nonuniform derivatives and reject undefined numeric results.
