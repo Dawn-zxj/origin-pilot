@@ -1,25 +1,61 @@
 <p align="center">
-  <img src="assets/origin-automation-logo.png" width="160" alt="Origin COM Automation 图标">
+  <img src="assets/origin-automation-logo.png" width="84" alt="Origin COM Automation 图标">
 </p>
 <h1 align="center">Origin COM Automation</h1>
-<p align="center">告诉 Codex 你需要的数据处理、分析和绘图，让它生成可在 Origin 中继续编辑并经过核验的结果。</p>
+<p align="center">用一句话让 Codex 处理数据、完成拟合，画出能在 Origin 里继续编辑的图。</p>
 <p align="center">
-  <a href="https://github.com/Dawn-zxj/origin-com-automation/releases/tag/v0.2.3"><img alt="Stable v0.2.3" src="https://img.shields.io/badge/stable-v0.2.3-DF5B3F"></a>
+  <a href="CHANGELOG.md"><img alt="Marketplace 0.5.1" src="https://img.shields.io/badge/marketplace-0.5.1-1469CC"></a>
+  <a href="https://github.com/Dawn-zxj/origin-com-automation/releases/tag/v0.2.3"><img alt="Previous release v0.2.3" src="https://img.shields.io/badge/previous_release-v0.2.3-DF5B3F"></a>
   <a href="https://github.com/Dawn-zxj/origin-com-automation/actions/workflows/unit-tests.yml"><img alt="Release gates" src="https://img.shields.io/badge/release-gates-2E7D6E"></a>
   <a href="#requirements"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0078D4"></a>
   <a href="#requirements"><img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB"></a>
-  <a href="docs/VALIDATION-0.2.3.md"><img alt="Origin verified 2024b" src="https://img.shields.io/badge/Origin_verified-2024b-DF5B3F"></a>
+  <a href="docs/VALIDATION-0.2.3.md"><img alt="Origin verified 2024" src="https://img.shields.io/badge/Origin_verified-2024-DF5B3F"></a>
   <a href="#installation"><img alt="Codex Plugin" src="https://img.shields.io/badge/Codex-Plugin-111111"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2E7D6E"></a>
 </p>
 <p align="center"><a href="README.md">English</a> | <strong>简体中文</strong></p>
 
+[**安装插件**](#installation) · [复现示例](#gallery) · [45 个 MCP 工具](docs/TOOL-REFERENCE.md) · [绘图样式](docs/STYLE-0.5.1.md)
+
+[![Origin 模拟数据示例，包含线性校准、光谱平滑、FFT 频谱和对数坐标转移特性曲线](assets/gallery.zh-CN.png)](assets/gallery.zh-CN.png)
+
+*以上图形由 Origin 根据模拟数据生成，点击可查看大图。*
+
 <!-- section:what-it-does -->
 ## 它能做什么
 
-Origin COM Automation 让 Codex 在后台操作 Origin，同时尽量让结果继续保持 Origin 原生、可编辑。
-你可以提供 CSV、Excel 或 OPJU，并说明工作表、列、方法、图形和输出。它可以保留源数据连接，
-创建 Origin 公式与原生 Analysis Operation，另存项目、导出图形并核验结果。
+用自然语言告诉 Codex 你想分析哪些数据、画什么图，或者怎样修改现有项目。插件通过本地 MCP 服务和 COM 控制 Windows 上的 Origin，生成**可继续编辑的 OPJU 项目**，保留工作表与图形的数据绑定，还能导出 PNG、TIFF、PDF 或 SVG。
+
+> **可以这样说**　“打开 device.opju 的副本，保留原始数据和曲线颜色。把 Graph1 的 Y 轴改为对数坐标，放大字号用于答辩。另存项目，并给我看一张 PNG 预览。”
+
+<a id="gallery"></a>
+### 复现示例
+
+[示例脚本](examples/gallery.py)在同一个项目中生成四张图。校准表内有可重算的 Origin 原生拟合。图中红线由 Python 后端单独做最小二乘拟合得到。平滑和 FFT 结果以静态数据列保存。
+
+| 示例 | 可以观察到什么 |
+| --- | --- |
+| 线性校准 | 21 个样本，斜率约为 0.758 mV/(mg/L)，截距约为 0.745 mV |
+| 吸收光谱 | 用 31 点窗口、三阶多项式做 Savitzky–Golay 平滑，与原始光谱叠加 |
+| FFT 频谱 | 采样率为 512 Hz，共 512 点，最强分量位于 30 Hz，其次为 48 Hz |
+| 转移特性 | 在对数电流轴上，用颜色和标记形状区分三组偏压条件 |
+
+### 箱形图、直方图、极坐标图与热图
+
+[![四色箱形图、双峰粒径直方图、六瓣极坐标响应与双峰强度热图](assets/distributions.zh-CN.png)](assets/distributions.zh-CN.png)
+
+[第二组脚本](examples/distributions.py)通过插件调用 Origin 模板和 LabTalk。四组强度样本各 **80 个测量值**，可对比中位数、离散程度和离群点。**1,000 个模拟颗粒**形成双峰粒径分布。极坐标图展示六瓣方向响应，热图展示两个空间强度峰。这组示例使用本机 Origin 2024 模板，部分专业图型仍需通过 LabTalk 创建。
+
+复现两组示例时，先克隆仓库并关闭 Origin，在仓库根目录打开 PowerShell。每次运行请选择新的输出目录。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
+$py = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\runtime_path.ps1 -Python
+& $py -I .\examples\gallery.py .\outputs\curves
+& $py -I .\examples\distributions.py .\outputs\statistics
+```
+
+在 `outputs` 下打开 `curves/Gallery.opju` 和 `statistics/Distributions.opju` 即可继续编辑。图表由 Origin 导出为 SVG，[图库排版脚本](examples/render_gallery.py)只为 GitHub 展示添加标题与结果标签。
 
 <!-- section:capabilities -->
 ## 主要能力
@@ -29,7 +65,7 @@ Origin COM Automation 让 Codex 在后台操作 Origin，同时尽量让结果�
 - 用 Origin `F(x)` 创建可编辑的计算列。
 - 把已验证的 Origin 原生线性拟合保存为可重算的 Analysis Operation；其他方法只有在明确选择、
   清楚标注的兼容路线中才会运行。
-- 创建和修改图形，包括数据系列、坐标轴、图例、布局、模板和导出设置。
+- 创建和修改图形，包括数据系列、坐标轴、图例、布局和导出设置。可列出 OTP/OTPU 模板，暂不支持把模板套用到已有图形。
 - 读取和修改工作表、矩阵、Image Page、Notes 和 Project Explorer 文件夹。
 - 另存 OPJU，导出 PNG/TIFF/PDF/SVG，预览图形，并核验绑定关系和实际文件。
 
@@ -71,7 +107,7 @@ Codex 可以检查对象名称，但不应替你猜测关键科学选择。
 
 > 打开 `C:\data\temperature.opju` 的工作副本。在 `[Book1]Data` 中以 A 为 X，B、C、D 为 Y。
 > 创建一张多系列线点图，使用彼此清楚且易辨识的颜色、long name 图例和带单位的轴标题，不做分析。
-> 导出 PDF 和 600 dpi PNG，然后核验每条曲线的绑定以及两个文件。
+> 导出 PDF 和 PNG，然后核验每条曲线的绑定以及两个文件。
 
 更多请求写法和关键操作路线见[用户指南](docs/USER-GUIDE.md)。
 
@@ -79,7 +115,7 @@ Codex 可以检查对象名称，但不应替你猜测关键科学选择。
 <a id="installation"></a>
 ## 安装
 
-从 Git marketplace 安装稳定版插件：
+先确认满足[系统要求](#requirements)，再打开 PowerShell，从 Git marketplace 安装 **0.5.1**。
 
 ```powershell
 codex plugin marketplace add Dawn-zxj/origin-com-automation --ref marketplace
@@ -95,20 +131,24 @@ codex plugin marketplace upgrade origin-automation-marketplace
 codex plugin add origin-com-automation@origin-automation-marketplace
 ```
 
-备用方式：从 [v0.2.3 release](https://github.com/Dawn-zxj/origin-com-automation/releases/tag/v0.2.3)
+如果需要回退到旧版，请从 [v0.2.3 release](https://github.com/Dawn-zxj/origin-com-automation/releases/tag/v0.2.3)
 下载插件 ZIP，解压后运行 `scripts\bootstrap.ps1`，再在 Codex 中安装该本地插件目录。
 
 <a id="requirements"></a>
 ### 系统要求
 
 - 64 位 Windows，以及 64 位 Python 3.11 或更新版本。
-- 已验证版本为 Origin 2024b；其他兼容的 64 位 Origin COM server 可能可用，但在完成对应版本验证前
+- 已验证版本为 Origin 2024 (10.1.0.178)；其他兼容的 64 位 Origin COM server 可能可用，但在完成对应版本验证前
   属于版本相关能力。
 - 已注册 `Origin.Application`、`Origin.ApplicationCOMSI` 或 `Origin.ApplicationSI` ProgID。
 - 支持本地插件和 MCP 的 Codex。
 
 bootstrap 会在 `%LOCALAPPDATA%\OriginComAutomation\runtime\<plugin-version>` 创建按版本隔离的
 runtime，不修改系统 Python。
+
+### 第一次使用
+
+新建 Codex 任务，输入“用 origin_health_check 检查本机 Origin 注册和 Python 依赖，先不要启动 Origin”。通过后，选择上面一个示例，把路径、列名和输出位置换成你的实际值。需要比较多张图时，明确要求使用同一轴范围。可以指定论文、演示或紧凑主题，或直接提供十六进制颜色。
 
 <!-- section:defaults -->
 ## 安全且可编辑的默认行为
@@ -129,12 +169,14 @@ runtime，不修改系统 Python。
 
 | 状态 | 含义 |
 |---|---|
-| 已验证 | 2024b 验证记录覆盖核心 owned 会话、本地 CSV/Excel 导入、工作表回读、Origin `F(x)`、原生线性拟合重算、保存/重开、常见项目对象、基础图形、预览和串行工作流。 |
+| 已验证 | Origin 2024 实测覆盖独立会话、本地 CSV/Excel 导入、工作表回读、Origin `F(x)`、原生线性拟合重算、保存/重开、常见项目对象、基础图形、预览和串行工作流。 |
 | 版本相关 | 通用白名单 X-Function、Analysis Template、专业图形类型、部分布局/模板，以及较少使用的 Matrix/Image/Folder 操作需要能力检查；某些操作还需要明确允许。 |
 | 不支持 | 需要认证的远程 Connector、把 PID 差异当作 COM 所有权证明，或只根据观察到的 PID 强制结束 Origin。 |
 
 插件不会把“没有抛出异常”当成科学结果正确的证据。请用 `origin_capabilities` 检查当前 Origin
 版本，并在 [0.2.3 验证记录](docs/VALIDATION-0.2.3.md)中查看准确证据。
+
+Origin 2024 可能在文字上方多画横线。图库使用 SVG 导出的可选 `repair_text_overlines` 兼容模式。带有数学上划线的图请保留默认关闭状态。该选项不改变 OPJU 和原生 PNG。详见[兼容说明](docs/STYLE-0.5.1.md)。
 
 <!-- section:troubleshooting -->
 ## 故障排查

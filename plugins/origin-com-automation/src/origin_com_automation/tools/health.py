@@ -28,6 +28,9 @@ REQUIRED_DISTRIBUTIONS = (
     "mcp",
     "numpy",
     "openpyxl",
+    "pandas",
+    "Pillow",
+    "pypdf",
     "pydantic",
     "psutil",
     "pywin32",
@@ -60,31 +63,9 @@ def dependency_report() -> dict[str, dict[str, object]]:
 
 
 def count_origin_processes() -> int:
-    try:
-        import psutil
+    from ..com.runtime import _default_process_snapshot
 
-        return sum(
-            1
-            for process in psutil.process_iter(["name"])
-            if Path(str(process.info.get("name", ""))).stem.lower() == "origin64"
-        )
-    except Exception:
-        pass
-    try:
-        completed = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq Origin64.exe", "/FO", "CSV", "/NH"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=3,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return 0
-    return sum(
-        1
-        for row in csv.reader(completed.stdout.splitlines())
-        if row and row[0].strip().lower() == "origin64.exe"
-    )
+    return len(_default_process_snapshot())
 
 
 def find_origin_scheduled_tasks() -> list[str]:
@@ -124,9 +105,7 @@ def build_health_report(
     origin_bits = executable_bits(selected.server_path) if selected else None
     dependencies = dependency_report()
     permissions = {
-        "origin_executable_readable": bool(
-            selected and os.access(selected.server_path, os.R_OK)
-        ),
+        "origin_executable_readable": bool(selected and os.access(selected.server_path, os.R_OK)),
         "temp_directory_writable": os.access(tempfile.gettempdir(), os.W_OK),
     }
     bitness_compatible = origin_bits is None or runtime_bits == origin_bits

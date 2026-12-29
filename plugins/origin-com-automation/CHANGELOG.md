@@ -1,8 +1,30 @@
 # Changelog
 
+## 0.5.1 — Git marketplace
+
+- Add two reproducible galleries with eight Origin graphs and bilingual quick-start guides.
+- Share optional scientific graph styles across direct tools and FigureSpec. Restyle existing
+  layers by reference and report numeric axis readback, sampled legend placement and stage timings.
+- Inspect PNG exports by strips, reuse the watermark result and report margin and contrast risks.
+  Origin 2024 SVG exports support opt-in, reversible display of plain text without stray overbars.
+- Clear failed worker frames on the STA and stop the exit timer before the first shutdown attempt.
+- See [usage, compatibility and test notes](docs/STYLE-0.5.1.md).
+
+## 0.5.0 — Unreleased
+
+- Split the Origin controller into adapters for one shared STA session. Cancel stale queued
+  writes, release the session on the worker, and run file parsing and SciPy outside COM calls.
+- Port the [Origin 2021 compatibility patch](https://github.com/Monika-shipship/origin-com-automation/commit/9165e590bcd41d52b4f85c4d2059535bbb938b2b)
+  by TIANYI WU and extend readback for worksheet patches, matrix offsets, native analysis,
+  legacy project objects, graph layouts and exports.
+- Resolve imported worksheet references in FigureSpec, verify saved outputs after reopening,
+  and report unsupported template actions explicitly. Preserve the 45-tool MCP interface.
+- Add a [local setup and verification guide](docs/REFACTOR-0.5.0.md) and an installed-server
+  smoke test via the plugin's stdio transport.
+
 ## Release policy
 
-`0.2.3` is the current stable line. Versions `0.3.0`, `0.3.1`, and `0.4.0` were local workflow
+The Git marketplace tracks `0.5.1`. The previous tagged release is `0.2.3`. Versions `0.3.0`, `0.3.1`, and `0.4.0` were local workflow
 experiments that increased execution time and orchestration complexity. They are preserved in
 `archive/failed-v0.3.0`, `archive/failed-v0.3.1`, and `archive/failed-v0.4.0` for historical study,
 but are not releases, are not supported, and are not part of `main`.

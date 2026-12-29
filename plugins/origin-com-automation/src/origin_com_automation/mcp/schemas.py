@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from ..graphs.style import GraphStyle
 from ..utils.runtime import StrictModel
 
 
@@ -59,8 +60,21 @@ NativeParameterInput = Annotated[
 ]
 
 
-class AnalysisOptions(StrictOptions):
+class AnalysisExecution(StrictOptions):
     backend: Literal["python", "origin_native"] = "origin_native"
+    create_operation: bool = True
+    recalculate_mode: Literal["none", "auto", "manual"] = "auto"
+
+    @model_validator(mode="after")
+    def apply_execution_defaults(self) -> "AnalysisExecution":
+        if self.backend == "python" and "create_operation" not in self.model_fields_set:
+            self.create_operation = False
+        if not self.create_operation and "recalculate_mode" not in self.model_fields_set:
+            self.recalculate_mode = "none"
+        return self
+
+
+class AnalysisOptions(AnalysisExecution):
     degree: int | None = None
     polyorder: int | None = None
     window: int | None = None
@@ -86,8 +100,6 @@ class AnalysisOptions(StrictOptions):
     groups: list[list[float]] | None = None
     components: Annotated[int, Field(ge=1, le=2)] | None = None
     standardize: bool | None = None
-    create_operation: bool = True
-    recalculate_mode: Literal["none", "auto", "manual"] = "auto"
 
 
 class AnalysisFilter(StrictOptions):
@@ -97,6 +109,7 @@ class AnalysisFilter(StrictOptions):
 
 
 class CreatePlotOptions(StrictOptions):
+    style: GraphStyle | None = None
     template: str | None = None
 
 
@@ -120,17 +133,20 @@ PositiveFloat = Annotated[float, Field(gt=0)]
 
 class CategoryMarkerOptions(StrictOptions):
     color: HexColor | None = None
-    shape: Literal[
-        "circle",
-        "square",
-        "triangle_up",
-        "triangle_down",
-        "diamond",
-        "hexagon",
-        "star",
-        "cross",
-        "x",
-    ] | None = None
+    shape: (
+        Literal[
+            "circle",
+            "square",
+            "triangle_up",
+            "triangle_down",
+            "diamond",
+            "hexagon",
+            "star",
+            "cross",
+            "x",
+        ]
+        | None
+    ) = None
     fill: Literal["solid", "open", "hollow"] | None = None
     size: PositiveFloat | None = None
 
@@ -156,6 +172,7 @@ class CategoricalLegendOptions(StrictOptions):
 
 
 class GraphConfigurationOptions(StrictOptions):
+    style: GraphStyle | None = None
     x_min: float | None = None
     x_max: float | None = None
     y_min: float | None = None
@@ -178,10 +195,22 @@ class WorksheetTransformOptions(StrictOptions):
     ascending: bool | list[bool] | None = None
     na_position: Literal["first", "last"] | None = None
     column: str | None = None
-    operator: Literal[
-        "eq", "ne", "gt", "ge", "lt", "le",
-        "add", "subtract", "multiply", "divide", "power",
-    ] | None = None
+    operator: (
+        Literal[
+            "eq",
+            "ne",
+            "gt",
+            "ge",
+            "lt",
+            "le",
+            "add",
+            "subtract",
+            "multiply",
+            "divide",
+            "power",
+        ]
+        | None
+    ) = None
     value: Any | None = None
     subset: list[str] | None = None
     keep: Literal["first", "last", False] | None = None

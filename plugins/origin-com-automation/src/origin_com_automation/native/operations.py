@@ -11,13 +11,10 @@ from typing import Any, Mapping
 from .common import NativeValidationError, RangeRef, labtalk_range
 from .xfunctions import XFunctionPlan
 
-
 _OPERATION_REF = re.compile(r"^op://([a-z][a-z0-9_]*)/([a-f0-9]{6,64})$")
 _TEMPLATE_EXTENSIONS = {".ogwu", ".otwu"}
 _COLUMN_WITH_LABEL = re.compile(r'^(?P<column>[A-Za-z]+|\d+)"[^"]*"$')
-_LABELED_COLUMN_RANGE = re.compile(
-    r"^(?P<prefix>\[[^\]]+\][^!]+!\()(?P<body>[^()]*)\)$"
-)
+_LABELED_COLUMN_RANGE = re.compile(r"^(?P<prefix>\[[^\]]+\][^!]+!\()(?P<body>[^()]*)\)$")
 
 
 def normalize_operation_ref(value: str) -> str:
@@ -55,6 +52,16 @@ class AnalysisOperationRegistry:
             "status": "registered",
         }
         with self._lock:
+            # Repeating the same fit can allocate different <new> output columns.
+            # Keep prior references usable instead of redirecting them to the latest fit.
+            if (
+                normalized_ref in self._operations
+                and self._operations[normalized_ref]["operation_range"] != safe_range
+            ):
+                from uuid import uuid4
+
+                normalized_ref = normalized_ref.rsplit("/", 1)[0] + "/" + uuid4().hex
+                record["operation_ref"] = normalized_ref
             self._operations[normalized_ref] = record
         return dict(record)
 
@@ -87,9 +94,7 @@ class AnalysisOperationRegistry:
             return records
         safe_scope = RangeRef(scope_ref).value.casefold()
         return [
-            item
-            for item in records
-            if item["operation_range"].casefold().startswith(safe_scope)
+            item for item in records if item["operation_range"].casefold().startswith(safe_scope)
         ]
 
 
@@ -124,7 +129,7 @@ def normalize_xfunction_output_range(value: str) -> str:
                 "Origin returned an empty X-Function output range",
                 code="XFUNCTION_OUTPUT_UNCONFIRMED",
             )
-        normalized = f'{match.group("prefix")}{",".join(columns)})'
+        normalized = f"{match.group('prefix')}{','.join(columns)})"
     else:
         head, quote, _label = normalized.partition('"')
         if quote:
@@ -178,13 +183,14 @@ def execute_xfunction_plan(
             raise NativeValidationError(
                 "operation creation requires an explicit input or output range"
             )
-        registry.register(
+        registered = registry.register(
             operation_ref=plan.operation_ref,
             xfunction=plan.name,
             operation_range=operation_range,
             recalculate_mode=plan.recalculate_mode,
             result_refs=resolved_outputs,
         )
+        data["operation_ref"] = registered["operation_ref"]
     return data
 
 

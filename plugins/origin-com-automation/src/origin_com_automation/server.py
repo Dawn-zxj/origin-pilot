@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
-import logging
-import sys
+import asyncio
 import base64
 import json
+import logging
+import sys
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.tools import Tool
 from mcp.types import ImageContent, TextContent
-from pydantic import ConfigDict, Field
+from pydantic import Field
 
 from .capabilities import capability_report
 from .com.origin_api import OriginController
@@ -21,8 +23,10 @@ from .contracts import ResultEnvelope
 from .data_inspection import DataInspectionError, inspect_data_source
 from .graphs.catalog import graph_catalog
 from .graphs.palettes import palette_catalog
+from .graphs.style import GraphStyle
 from .graphs.preview import inspect_png
 from .graphs.templates import discover_templates
+from .knowledge import query_knowledge
 from .mcp.helpers import (
     decode_native_parameter as _decode_native_parameter,
     inline_local_schema_refs as _inline_local_schema_refs,
@@ -50,15 +54,12 @@ from .mcp.schemas import (
     WorksheetTransformOptions,
 )
 from .native.common import OutputRef
-from .knowledge import query_knowledge
 from .tools.health import health_check
 from .utils.runtime import controller_origin_version
+from .workflows.batch import execute_serial
 from .workflows.executor import execute_figure
-from .workflows.figurespec import FigureSpec, compile_figure_spec, figure_spec_digest
+from .workflows.figurespec import FigureSpec, compile_figure_spec
 from .workflows.tasks import TaskManager
-
-logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-logger = logging.getLogger(__name__)
 
 # Compatibility re-exports for callers that imported the pre-split schema classes here.
 __all__ = [
@@ -84,13 +85,21 @@ def create_server(
     controller: OriginController | None = None,
     controller_factory: Callable[[], OriginController] | None = None,
 ) -> FastMCP:
-    initial_controller = controller or OriginController()
     factory = controller_factory or OriginController
-    controller_box = {"active": initial_controller}
-    workflow_tasks = TaskManager(max_results=100)
+    active = controller if controller is not None else factory()
+    workflow_tasks = TaskManager()
 
-    def active_controller() -> OriginController:
-        return controller_box["active"]
+    @asynccontextmanager
+    async def lifespan(_server):
+        try:
+            yield {}
+        finally:
+            await asyncio.to_thread(workflow_tasks.shutdown)
+            if controller is None and active.session_id:
+                # A stdio disconnect can skip the client's final origin_shutdown.
+                result = await asyncio.to_thread(active.shutdown)
+                if not result.success:
+                    logging.warning("Origin teardown failed: %s", result.error_code)
 
     registered_tools: list[Tool] = []
 
@@ -98,20 +107,11 @@ def create_server(
         def register(function):
             tool = Tool.from_function(function, name=name)
             argument_model = tool.fn_metadata.arg_model
-            argument_model.model_config = ConfigDict(
-                **{**argument_model.model_config, "extra": "forbid"}
-            )
+            argument_model.model_config["extra"] = "forbid"
             argument_model.model_rebuild(force=True)
             tool.parameters = argument_model.model_json_schema(by_alias=True)
-            if name in {
-                "origin_configure_graph",
-                "origin_run_analysis",
-                "origin_run_xfunction",
-                "origin_transform_worksheet",
-                "origin_plan_figure",
-                "origin_execute_figure",
-                "origin_submit_batch",
-            }:
+            # Preserve the published create_plot schema. Inline nested models elsewhere.
+            if "$defs" in tool.parameters and name != "origin_create_plot":
                 tool.parameters = _inline_local_schema_refs(tool.parameters)
             registered_tools.append(tool)
             return function
@@ -140,7 +140,7 @@ def create_server(
     ) -> ResultEnvelope:
         """Report verified, supported-unverified, and unsupported Origin capabilities."""
 
-        origin_version = controller_origin_version(active_controller())
+        origin_version = controller_origin_version(active)
         return ResultEnvelope.ok(
             {
                 "origin_version": origin_version,
@@ -202,18 +202,14 @@ def create_server(
     @strict_tool(name="origin_query_knowledge")
     def origin_query_knowledge(
         term: str | None = None,
-        domain: Literal[
-            "analysis", "connector", "matrix", "image", "graph", "project", "workflow"
-        ]
+        domain: Literal["analysis", "connector", "matrix", "image", "graph", "project", "workflow"]
         | None = None,
         status: Literal["verified", "supported_unverified", "unsupported"] | None = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
     ) -> ResultEnvelope:
         """Query original local summaries linked to official Origin documentation."""
         try:
-            results = query_knowledge(
-                term=term, domain=domain, status=status, limit=limit
-            )
+            results = query_knowledge(term=term, domain=domain, status=status, limit=limit)
         except ValueError as exc:
             return ResultEnvelope.fail("KNOWLEDGE_QUERY_INVALID", str(exc))
         return ResultEnvelope.ok({"results": results, "count": len(results)})
@@ -226,21 +222,19 @@ def create_server(
         exclusive: bool = False,
     ) -> ResultEnvelope:
         """Create an owned Origin instance, or explicitly attach to an active one."""
-        return active_controller().start(
-            progid=progid, visible=visible, attach=attach, exclusive=exclusive
-        )
+        return active.start(progid=progid, visible=visible, attach=attach, exclusive=exclusive)
 
     @strict_tool(name="origin_open_project")
-    def origin_open_project(source_path: str, working_copy_path: str | None = None) -> ResultEnvelope:
+    def origin_open_project(
+        source_path: str, working_copy_path: str | None = None
+    ) -> ResultEnvelope:
         """Copy an OPJU project and open the copy in the active Origin session."""
-        return active_controller().open_project(
-            source_path=source_path, working_copy_path=working_copy_path
-        )
+        return active.open_project(source_path=source_path, working_copy_path=working_copy_path)
 
     @strict_tool(name="origin_save_project_copy")
     def origin_save_project_copy(target_path: str, overwrite: bool = False) -> ResultEnvelope:
         """Save the active project to a separate validated OPJU output."""
-        return active_controller().save_project_copy(target_path=target_path, overwrite=overwrite)
+        return active.save_project_copy(target_path=target_path, overwrite=overwrite)
 
     @strict_tool(name="origin_save_and_replace_source")
     def origin_save_and_replace_source(
@@ -251,7 +245,7 @@ def create_server(
         keep_backup: bool = True,
     ) -> ResultEnvelope:
         """Replace the current protected source only after dual confirmation and candidate reopen validation."""
-        return active_controller().save_and_replace_source(
+        return active.save_and_replace_source(
             source_path=source_path,
             expected_source_sha256=expected_source_sha256,
             overwrite=overwrite,
@@ -262,7 +256,7 @@ def create_server(
     @strict_tool(name="origin_list_objects")
     def origin_list_objects() -> ResultEnvelope:
         """List pages, layers, worksheet columns, and plot sources with reusable stable refs."""
-        return active_controller().list_objects()
+        return active.list_objects()
 
     @strict_tool(name="origin_import_data")
     def origin_import_data(
@@ -274,7 +268,7 @@ def create_server(
         source_mode: Literal["linked", "snapshot"] = "linked",
     ) -> ResultEnvelope:
         """Import CSV, TSV, XLS, XLSX, or XLSM, with `has_header` true/false or automatic detection."""
-        return active_controller().import_data(
+        return active.import_data(
             file_path=file_path,
             worksheet_name=worksheet_name,
             sheet_name=sheet_name,
@@ -302,7 +296,7 @@ def create_server(
         options: WorksheetTransformOptions | None = None,
     ) -> ResultEnvelope:
         """Transform one worksheet into a distinct destination and verify exact readback."""
-        return active_controller().transform_worksheet(
+        return active.transform_worksheet(
             source_ref=source_ref,
             destination_ref=destination_ref,
             action=action,
@@ -320,7 +314,7 @@ def create_server(
         recalculate_mode: Literal["none", "auto", "manual"] = "auto",
     ) -> ResultEnvelope:
         """Set and verify an editable Origin F(x) formula on an existing worksheet column."""
-        return active_controller().set_column_formula(
+        return active.set_column_formula(
             worksheet_ref=worksheet_ref,
             column=column,
             formula=formula,
@@ -342,7 +336,7 @@ def create_server(
         has_header: bool | None = None,
     ) -> ResultEnvelope:
         """Create, inspect, refresh, or explicitly disconnect a CSV/Excel Data Connector."""
-        return active_controller().manage_connector(
+        return active.manage_connector(
             action=action,
             worksheet_ref=worksheet_ref,
             source=source,
@@ -360,13 +354,11 @@ def create_server(
         values: list[list[float | None]] | None = None,
         row: Annotated[int, Field(ge=0)] = 0,
         column: Annotated[int, Field(ge=0)] = 0,
-        operation: Literal[
-            "transpose", "rotate_90", "flip_horizontal", "flip_vertical"
-        ]
+        operation: Literal["transpose", "rotate_90", "flip_horizontal", "flip_vertical"]
         | None = None,
     ) -> ResultEnvelope:
         """Read/write Matrix data or apply a closed transform operation."""
-        return active_controller().manage_matrix(
+        return active.manage_matrix(
             action=action,
             matrix_ref=matrix_ref,
             values=values,
@@ -383,7 +375,7 @@ def create_server(
         overwrite: bool = False,
     ) -> ResultEnvelope:
         """Create, inspect, import, export, or delete one stable Image Page ref."""
-        return active_controller().manage_image(
+        return active.manage_image(
             action=action,
             image_ref=image_ref,
             path=path,
@@ -397,12 +389,10 @@ def create_server(
         c1: int = 0,
         r2: int = -1,
         c2: int = -1,
-        data_format: Literal[
-            "auto", "numeric", "string", "variant", "categorical_label"
-        ] = "auto",
+        data_format: Literal["auto", "numeric", "string", "variant", "categorical_label"] = "auto",
     ) -> ResultEnvelope:
         """Read a 0-based worksheet range as mixed values, numbers, text, or category labels."""
-        return active_controller().read_worksheet(
+        return active.read_worksheet(
             name,
             r1=r1,
             c1=c1,
@@ -419,7 +409,7 @@ def create_server(
         column: int = 0,
     ) -> ResultEnvelope:
         """Write a rectangular 2D array to a worksheet name or `[Book]Sheet` ref."""
-        return active_controller().write_worksheet(name, values, row=row, column=column)
+        return active.write_worksheet(name, values, row=row, column=column)
 
     @strict_tool(name="origin_run_analysis")
     def origin_run_analysis(
@@ -434,7 +424,7 @@ def create_server(
         row_order: Literal["as_is", "reverse"] = "as_is",
     ) -> ResultEnvelope:
         """Analyze explicit columns/rows with AND filters and preserved as-is/reverse row order."""
-        return active_controller().run_analysis(
+        return active.run_analysis(
             worksheet_name=worksheet_name,
             method=method,
             x_column=x_column,
@@ -456,16 +446,11 @@ def create_server(
         allow_unverified: bool = False,
     ) -> ResultEnvelope:
         """Run one validated X-Function with explicit typed parameters and outputs."""
-        return active_controller().run_xfunction(
+        return active.run_xfunction(
             name=name,
-            parameters={
-                key: _decode_native_parameter(value)
-                for key, value in parameters.items()
-            },
+            parameters={key: _decode_native_parameter(value) for key, value in parameters.items()},
             outputs=(
-                {key: OutputRef(value.value) for key, value in outputs.items()}
-                if outputs
-                else None
+                {key: OutputRef(value.value) for key, value in outputs.items()} if outputs else None
             ),
             create_operation=create_operation,
             recalculate_mode=recalculate_mode,
@@ -475,12 +460,12 @@ def create_server(
     @strict_tool(name="origin_list_analysis_operations")
     def origin_list_analysis_operations(scope_ref: str | None = None) -> ResultEnvelope:
         """List only Analysis Operations created and tracked by this plugin session."""
-        return active_controller().list_analysis_operations(scope_ref=scope_ref)
+        return active.list_analysis_operations(scope_ref=scope_ref)
 
     @strict_tool(name="origin_get_analysis_operation")
     def origin_get_analysis_operation(operation_ref: str) -> ResultEnvelope:
         """Read native state for one stable plugin-managed Analysis Operation ref."""
-        return active_controller().get_analysis_operation(operation_ref=operation_ref)
+        return active.get_analysis_operation(operation_ref=operation_ref)
 
     @strict_tool(name="origin_recalculate_analysis")
     def origin_recalculate_analysis(
@@ -488,7 +473,7 @@ def create_server(
         wait: bool = True,
     ) -> ResultEnvelope:
         """Recalculate one plugin-managed native Analysis Operation without retrying mutation."""
-        return active_controller().recalculate_analysis(
+        return active.recalculate_analysis(
             operation_ref=operation_ref,
             wait=wait,
         )
@@ -501,7 +486,7 @@ def create_server(
         overwrite: bool = False,
     ) -> ResultEnvelope:
         """Save or load an explicit Origin Analysis Template with path and overwrite checks."""
-        return active_controller().manage_analysis_template(
+        return active.manage_analysis_template(
             action=action,
             path=path,
             workbook_ref=workbook_ref,
@@ -519,7 +504,7 @@ def create_server(
         warning_variable: str | None = None,
     ) -> ResultEnvelope:
         """Execute one LabTalk script or explicit ordered segments and report the exact failing segment."""
-        return active_controller().execute_labtalk(
+        return active.execute_labtalk(
             script=script,
             segments=segments,
             result_variable=result_variable,
@@ -540,7 +525,7 @@ def create_server(
         options: CreatePlotOptions | None = None,
     ) -> ResultEnvelope:
         """Create a typed Origin graph from explicit X/Y columns and an optional label column."""
-        return active_controller().create_plot(
+        return active.create_plot(
             worksheet_name=worksheet_name,
             graph_type=graph_type,
             x_column=x_column,
@@ -556,12 +541,14 @@ def create_server(
         roles: dict[str, str | int | list[str | int]],
         graph_name: str | None = None,
         allow_unverified: bool = False,
+        style: GraphStyle | None = None,
     ) -> ResultEnvelope:
-        """Create a catalog graph from explicit named roles; unverified types require opt-in."""
-        return active_controller().create_graph(
+        """Create an XY plot with optional paper/slides/compact style. Specialty graphs require opt-in."""
+        return active.create_graph(
             graph_type=graph_type,
             roles=roles,
             graph_name=graph_name,
+            **({"style":style} if style else {}),
             allow_unverified=allow_unverified,
         )
 
@@ -576,7 +563,7 @@ def create_server(
         columns: Annotated[int, Field(ge=1)] | None = None,
     ) -> ResultEnvelope:
         """Manage layers, insets, dual-Y, grids, links, merges, and extraction."""
-        return active_controller().manage_graph_layout(
+        return active.manage_graph_layout(
             action=action,
             graph_ref=graph_ref,
             source_graph_refs=source_graph_refs,
@@ -593,8 +580,8 @@ def create_server(
         expected_sha256: str,
         required_layers: Annotated[int, Field(ge=1)] | None = None,
     ) -> ResultEnvelope:
-        """Apply one explicit digest-locked graph template after layer compatibility checks."""
-        return active_controller().apply_graph_template(
+        """Check graph-template compatibility. Unsupported versions return without changing the graph."""
+        return active.apply_graph_template(
             graph_ref=graph_ref,
             template_path=template_path,
             expected_sha256=expected_sha256,
@@ -609,7 +596,7 @@ def create_server(
         tolerance: Annotated[int, Field(ge=0, le=255)] = 12,
     ) -> list[TextContent | ImageContent]:
         """Export a graph preview and return pixel QA metrics and the PNG artifact path."""
-        result = active_controller().view_graph(
+        result = active.view_graph(
             graph_name=graph_name,
             output_path=output_path,
             expected_colors=expected_colors,
@@ -640,8 +627,8 @@ def create_server(
         options: GraphConfigurationOptions,
         labtalk: str | None = None,
     ) -> ResultEnvelope:
-        """Configure axes, binding, categorical markers and legend, or explicit LabTalk."""
-        return active_controller().configure_graph(
+        """Apply style alone to an existing graph, or configure axes, bindings, categories and LabTalk."""
+        return active.configure_graph(
             graph_name=graph_name,
             options=options.model_dump(exclude_none=True),
             labtalk=labtalk,
@@ -653,20 +640,21 @@ def create_server(
         output_path: str,
         export_format: str,
         overwrite: str = "skip",
+        repair_text_overlines: bool = False,
     ) -> ResultEnvelope:
-        """Export one named graph with an explicit non-interactive overwrite policy and validate the artifact."""
-        return active_controller().export_graph(
+        """Export a graph. For Origin 2024 SVG only, opt into hiding spurious text lines if no intentional overbars are present."""
+        return active.export_graph(
             graph_name=graph_name,
             output_path=output_path,
             export_format=export_format,
             overwrite=overwrite,
+            **({"repair_text_overlines":True} if repair_text_overlines else {}),
         )
 
     @strict_tool(name="origin_plan_figure")
     def origin_plan_figure(spec: FigureSpec) -> ResultEnvelope:
-        """Preflight a declarative figure route and return its immutable execution digest."""
-        controller = active_controller()
-        version = controller_origin_version(controller)
+        """Check FigureSpec data, plot, QA and output requirements. Snapshot inputs use a bare book name and [Book]Sheet1 for plot and analysis references."""
+        version = controller_origin_version(active)
         return ResultEnvelope.ok(
             compile_figure_spec(spec, origin_version=version),
             origin_version=version,
@@ -675,16 +663,14 @@ def create_server(
     @strict_tool(name="origin_execute_figure")
     def origin_execute_figure(spec: FigureSpec, plan_digest: str) -> ResultEnvelope:
         """Submit one digest-approved FigureSpec to the serialized background workflow queue."""
-        actual_digest = figure_spec_digest(spec)
-        if actual_digest != plan_digest:
+        version = controller_origin_version(active)
+        plan = compile_figure_spec(spec, origin_version=version)
+        if plan["digest"] != plan_digest:
             return ResultEnvelope.fail(
                 "FIGURE_PLAN_CHANGED",
                 "FigureSpec no longer matches the approved plan digest",
-                data={"expected_digest": plan_digest, "actual_digest": actual_digest},
+                data={"expected_digest": plan_digest, "actual_digest": plan["digest"]},
             )
-        controller = active_controller()
-        version = controller_origin_version(controller)
-        plan = compile_figure_spec(spec, origin_version=version)
         if not plan["executor_executable"]:
             return ResultEnvelope.fail(
                 "FIGURE_PREFLIGHT_BLOCKED",
@@ -694,7 +680,7 @@ def create_server(
         task_id = workflow_tasks.submit(
             f"figure:{spec.route}",
             lambda context: execute_figure(
-                active_controller(),
+                active,
                 spec,
                 expected_digest=plan_digest,
                 context=context,
@@ -722,14 +708,15 @@ def create_server(
                 "BATCH_PLAN_INVALID",
                 "specs and plan_digests must be non-empty and have equal length",
             )
+        version = controller_origin_version(active)
+        paths = {Path(spec.input.path).expanduser().resolve() for spec in specs}
         for index, (spec, digest) in enumerate(zip(specs, plan_digests, strict=True)):
-            if figure_spec_digest(spec) != digest:
+            plan = compile_figure_spec(spec, origin_version=version)
+            if plan["digest"] != digest:
                 return ResultEnvelope.fail(
                     "BATCH_PLAN_CHANGED",
                     f"Batch FigureSpec {index} does not match its approved digest",
                 )
-            version = controller_origin_version(active_controller())
-            plan = compile_figure_spec(spec, origin_version=version)
             if not plan["executor_executable"]:
                 return ResultEnvelope.fail(
                     "BATCH_PREFLIGHT_BLOCKED",
@@ -737,27 +724,25 @@ def create_server(
                     data={"index": index, "plan": plan},
                 )
 
-        def execute_serial(context):
-            results = []
-            for index, (spec, digest) in enumerate(zip(specs, plan_digests, strict=True)):
-                result = execute_figure(
-                    active_controller(),
-                    spec,
-                    expected_digest=digest,
-                    context=context,
-                )
-                results.append({"index": index, "result": result})
-                if not result.get("success", False) and on_error == "stop":
-                    break
-            return {
-                "success": all(item["result"].get("success", False) for item in results),
-                "total": len(specs),
-                "completed": len(results),
-                "stopped_early": len(results) < len(specs),
-                "results": results,
-            }
+            for output in [plan["resolved_project_output"], *plan["resolved_exports"]]:
+                if Path(output) in paths:
+                    return ResultEnvelope.fail(
+                        "BATCH_PREFLIGHT_BLOCKED",
+                        f"Batch output conflicts with another input or output: {output}",
+                        data={"index": index, "path": output},
+                    )
+                paths.add(Path(output))
 
-        task_id = workflow_tasks.submit("batch", execute_serial)
+        def run_batch(context):
+            return execute_serial(
+                len(specs),
+                lambda index: execute_figure(
+                    active, specs[index], expected_digest=plan_digests[index], context=context
+                ),
+                on_error=on_error,
+            )
+
+        task_id = workflow_tasks.submit("batch", run_batch)
         return ResultEnvelope.ok(
             {
                 "task_id": task_id,
@@ -784,9 +769,7 @@ def create_server(
         except KeyError:
             return ResultEnvelope.fail("TASK_NOT_FOUND", f"Workflow task not found: {task_id}")
         if status.get("error_code"):
-            return ResultEnvelope.fail(
-                status["error_code"], status["error_message"], data=status
-            )
+            return ResultEnvelope.fail(status["error_code"], status["error_message"], data=status)
         return ResultEnvelope.ok(status)
 
     @strict_tool(name="origin_manage_project_folder")
@@ -797,7 +780,7 @@ def create_server(
         confirm_recursive: bool = False,
     ) -> ResultEnvelope:
         """List or mutate full Project Explorer paths with recursive-delete confirmation."""
-        return active_controller().manage_project_folder(
+        return active.manage_project_folder(
             action=action,
             path=path,
             destination=destination,
@@ -814,7 +797,7 @@ def create_server(
         overwrite: bool = False,
     ) -> ResultEnvelope:
         """Inspect, write, export, or delete an Origin Notes page by stable ref."""
-        return active_controller().manage_note(
+        return active.manage_note(
             action=action,
             note_ref=note_ref,
             text=text,
@@ -826,16 +809,16 @@ def create_server(
     @strict_tool(name="origin_close_project")
     def origin_close_project(discard_changes: bool = False) -> ResultEnvelope:
         """Close the active project by opening a new blank project, refusing unsaved changes by default."""
-        return active_controller().close_project(discard_changes=discard_changes)
+        return active.close_project(discard_changes=discard_changes)
 
     @strict_tool(name="origin_recover_session")
     def origin_recover_session() -> ResultEnvelope:
-        """Replace a controller whose STA worker timed out, without queuing onto the blocked worker."""
-        previous = active_controller()
-        abandoned = previous.abandon_poisoned_session()
+        """Recover a timed-out STA session in this same MCP server process."""
+        nonlocal active
+        abandoned = active.abandon_poisoned_session()
         if not abandoned.success:
             return abandoned
-        controller_box["active"] = factory()
+        active = factory()
         return ResultEnvelope.ok(
             {
                 **(abandoned.data or {}),
@@ -851,16 +834,20 @@ def create_server(
     @strict_tool(name="origin_shutdown")
     def origin_shutdown() -> ResultEnvelope:
         """Shut down only a plugin-owned Origin instance, or detach from a user-owned instance."""
-        return active_controller().shutdown()
+        return active.shutdown()
 
     return FastMCP(
         "Origin COM Automation",
         json_response=True,
         tools=registered_tools,
+        lifespan=lifespan,
     )
 
 
 def main() -> None:
+    logging.basicConfig(
+        stream=sys.stderr, level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+    )
     create_server().run(transport="stdio")
 
 

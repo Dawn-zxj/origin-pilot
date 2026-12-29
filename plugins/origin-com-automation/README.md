@@ -1,26 +1,66 @@
 <p align="center">
-  <img src="assets/origin-automation-logo.png" width="160" alt="Origin COM Automation logo">
+  <img src="assets/origin-automation-logo.png" width="84" alt="Origin COM Automation logo">
 </p>
 <h1 align="center">Origin COM Automation</h1>
-<p align="center">Ask Codex to turn data and existing Origin projects into editable analyses, graphs, and verified output files.</p>
+<p align="center">From a spreadsheet to an editable Origin project, in one Codex conversation.</p>
 <p align="center">
-  <a href="https://github.com/Dawn-zxj/origin-com-automation/releases/tag/v0.2.3"><img alt="Stable v0.2.3" src="https://img.shields.io/badge/stable-v0.2.3-DF5B3F"></a>
+  <a href="CHANGELOG.md"><img alt="Marketplace 0.5.1" src="https://img.shields.io/badge/marketplace-0.5.1-1469CC"></a>
+  <a href="https://github.com/Dawn-zxj/origin-com-automation/releases/tag/v0.2.3"><img alt="Previous release v0.2.3" src="https://img.shields.io/badge/previous_release-v0.2.3-DF5B3F"></a>
   <a href="https://github.com/Dawn-zxj/origin-com-automation/actions/workflows/unit-tests.yml"><img alt="Release gates" src="https://img.shields.io/badge/release-gates-2E7D6E"></a>
   <a href="#requirements"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0078D4"></a>
   <a href="#requirements"><img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB"></a>
-  <a href="docs/VALIDATION-0.2.3.md"><img alt="Origin verified 2024b" src="https://img.shields.io/badge/Origin_verified-2024b-DF5B3F"></a>
+  <a href="docs/VALIDATION-0.2.3.md"><img alt="Origin verified 2024" src="https://img.shields.io/badge/Origin_verified-2024-DF5B3F"></a>
   <a href="#installation"><img alt="Codex Plugin" src="https://img.shields.io/badge/Codex-Plugin-111111"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-2E7D6E"></a>
 </p>
 <p align="center"><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
 
+[**Install**](#installation) · [Reproduce the gallery](#gallery) · [45 MCP tools](docs/TOOL-REFERENCE.md) · [Graph styles](docs/STYLE-0.5.1.md)
+
+[![Origin plots of synthetic data. Blue calibration points and a red fit, a smoothed optical spectrum, an FFT with a 30 Hz peak, and log-scale transfer curves.](assets/gallery.png)](assets/gallery.png)
+
+*Generated in Origin from synthetic data. Click the gallery to enlarge.*
+
 <!-- section:what-it-does -->
 ## What It Does
 
-Origin COM Automation lets Codex work with Origin in the background while keeping your result
-editable in Origin. Give it a CSV, Excel workbook, or OPJU project and describe the worksheet,
-columns, method, graph, and output you need. It can preserve source links, create Origin formulas
-and native Analysis Operations, save a separate project, export figures, and check the result.
+Ask Codex to import a workbook, fit a curve, or revise a graph in an existing project.
+A local MCP server controls your Windows installation of Origin through COM. You get an
+**editable OPJU** with worksheets and graph bindings, plus any PNG, TIFF, PDF or SVG exports you request.
+
+> **Try it** — “Open a copy of my device.opju. Keep the raw data and series colors. Give Graph1 a
+> logarithmic Y axis and larger labels for my talk. Save a separate project and show me a PNG preview.”
+
+<a id="gallery"></a>
+### Reproduce the gallery
+
+[Run the example](examples/gallery.py) to create four graphs in one project. The calibration
+sheet includes a recalculating Origin fit. The red overlay is a separate least-squares calculation
+from the Python backend. Smoothing and FFT outputs are snapshots.
+
+| Example | What to look for |
+| --- | --- |
+| Calibration | 21 samples, slope 0.758 mV per mg/L and intercept 0.745 mV |
+| Absorbance | Savitzky–Golay smoothing with a 31-point window and a cubic polynomial |
+| FFT | 512 samples at 512 Hz. The largest component is 30 Hz, followed by 48 Hz |
+| Transfer curves | Three bias conditions distinguished by color and shape on a log current axis |
+
+### Box plots, histograms, polar plots and heatmaps
+
+[![Four colored box plots, a particle diameter histogram, a six-lobe polar response and a two-peak intensity map.](assets/distributions.png)](assets/distributions.png)
+
+[The second example](examples/distributions.py) uses Origin templates and explicit LabTalk commands through the plugin. Compare **80 measurements per batch**, find two populations in **1,000 particle diameters**, or inspect the angular and spatial response of simulated fields. These examples use the local Origin 2024 templates. They do not imply that all specialty graphs are available through `origin_create_graph`.
+
+To reproduce both galleries, clone the repository and run these commands in its root with Origin closed. Use new output directories for each run.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
+$py = powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\runtime_path.ps1 -Python
+& $py -I .\examples\gallery.py .\outputs\curves
+& $py -I .\examples\distributions.py .\outputs\statistics
+```
+
+Open `curves/Gallery.opju` and `statistics/Distributions.opju` under `outputs` to edit the plots. The charts are native Origin SVG exports. The [gallery layout script](examples/render_gallery.py) adds headings and result labels for GitHub only.
 
 <!-- section:capabilities -->
 ## Capabilities
@@ -30,7 +70,7 @@ and native Analysis Operations, save a separate project, export figures, and che
 - Create editable calculated columns as Origin `F(x)` formulas.
 - Run a verified Origin-native linear fit as a recalculating Analysis Operation; broader methods
   are available only through explicit, clearly labeled compatibility routes.
-- Create and modify graphs, including series, axes, legends, layouts, templates, and export options.
+- Create and modify graphs, including series, axes, legends, layouts, and export options. You can list OTP/OTPU templates. Applying them to existing graphs is unsupported.
 - Read and edit worksheets, matrices, Image Pages, Notes, and Project Explorer folders.
 - Save a new OPJU, export PNG/TIFF/PDF/SVG, preview graphs, and verify bindings and artifacts.
 
@@ -73,7 +113,7 @@ Include these six details. Codex can inspect names, but it should not invent sci
 
 > Open a working copy of `C:\data\temperature.opju`. In `[Book1]Data`, use A as X and B, C, D as
 > Y. Create one line-and-symbol graph with distinct accessible colors, clear long-name legend
-> entries, axis titles with units, and no analysis. Export PDF and 600 dpi PNG, then verify every
+> entries, axis titles with units, and no analysis. Export PDF and PNG, then verify every
 > series binding and both files.
 
 For more request patterns and critical paths, see the [User Guide](docs/USER-GUIDE.md).
@@ -81,7 +121,7 @@ For more request patterns and critical paths, see the [User Guide](docs/USER-GUI
 <!-- section:installation -->
 ## Installation
 
-Install the stable plugin from its Git marketplace:
+Install **0.5.1** from the Git marketplace in PowerShell. First check the [requirements](#requirements).
 
 ```powershell
 codex plugin marketplace add Dawn-zxj/origin-com-automation --ref marketplace
@@ -97,7 +137,7 @@ codex plugin marketplace upgrade origin-automation-marketplace
 codex plugin add origin-com-automation@origin-automation-marketplace
 ```
 
-As a fallback, download the plugin ZIP from the
+For the previous version, download the plugin ZIP from the
 [v0.2.3 release](https://github.com/Dawn-zxj/origin-com-automation/releases/tag/v0.2.3),
 extract it, run `scripts\bootstrap.ps1`, and install that local plugin directory in Codex.
 
@@ -105,13 +145,17 @@ extract it, run `scripts\bootstrap.ps1`, and install that local plugin directory
 ### Requirements
 
 - 64-bit Windows and 64-bit Python 3.11 or newer.
-- Origin 2024b is the verified release; another compatible 64-bit Origin COM server may work but
+- Origin 2024 (10.1.0.178) is the verified release; another compatible 64-bit Origin COM server may work but
   remains version-dependent until validated.
 - A registered `Origin.Application`, `Origin.ApplicationCOMSI`, or `Origin.ApplicationSI` ProgID.
 - Codex with local plugin and MCP support.
 
 The bootstrap creates a version-scoped runtime under
 `%LOCALAPPDATA%\OriginComAutomation\runtime\<plugin-version>`; it does not modify system Python.
+
+### First run
+
+Start a new Codex task and ask “Run origin_health_check to check COM registration and Python dependencies without launching Origin.” Then adapt a prompt above with your own paths and columns. Ask for shared axis limits when comparing panels. Choose paper, slides or compact styling, or give exact hex colors.
 
 <!-- section:defaults -->
 ## Safe, Editable Defaults
@@ -137,13 +181,15 @@ The bootstrap creates a version-scoped runtime under
 
 | Status | Meaning |
 |---|---|
-| Verified | The 2024b validation record covers core owned-session work, local CSV/Excel import, worksheet readback, Origin `F(x)`, native linear-fit recalculation, save/reopen, common project objects, basic graphs, previews, and serial workflows. |
+| Verified | Live workflows on Origin 2024 cover core owned-session work, local CSV/Excel import, worksheet readback, Origin `F(x)`, native linear-fit recalculation, save/reopen, common project objects, basic graphs, previews, and serial workflows. |
 | Version-dependent | Generic allowlisted X-Functions, analysis templates, specialized graph families, some layout/template operations, and less common Matrix/Image/Folder actions require capability checks and explicit opt-in where requested. |
 | Unsupported | Authenticated remote connectors, treating a PID difference as proof of COM ownership, or force-terminating Origin from PID observation alone. |
 
 The plugin never treats “no exception” as proof that a scientific result is correct. Check
 `origin_capabilities` for the detected Origin version and the
 [0.2.3 validation record](docs/VALIDATION-0.2.3.md) for exact evidence.
+
+Origin 2024 can draw extra lines above text. The gallery uses the optional SVG export flag `repair_text_overlines`. Leave it off for intentional mathematical overbars. It does not change the OPJU or native PNG.
 
 <!-- section:troubleshooting -->
 ## Troubleshooting

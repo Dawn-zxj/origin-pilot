@@ -31,7 +31,7 @@ def build_graph_spec(
     if not x_column.strip() or not y_columns or any(not column.strip() for column in y_columns):
         raise ValueError("x_column and at least one non-empty y_column are required")
     normalized_options = dict(options or {})
-    unknown = sorted(set(normalized_options) - {"template"})
+    unknown = sorted(set(normalized_options) - {"template","style"})
     if unknown:
         raise ValueError(f"Unsupported plot creation options: {', '.join(unknown)}")
     if "template" in normalized_options and not str(normalized_options["template"]).strip():

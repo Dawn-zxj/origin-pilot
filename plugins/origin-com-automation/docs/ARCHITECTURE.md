@@ -66,10 +66,17 @@ The [Tool Reference](TOOL-REFERENCE.md) lists the complete public surface.
 
 ## Controller And Ownership State
 
-`com/origin_api.py` is the primary controller. It coordinates sessions, projects, worksheets,
-analyses, graphs, exports, and native objects while tracking whether the current session is owned,
-attached, exclusive, timed out, or poisoned. It also records protected project sources and converts
-lower-level exceptions to result envelopes.
+`com/origin_api.py` exposes the public `OriginController`. Its domain adapters inherit a single
+`OriginRuntime` with one lock, session manager and worker. Project persistence, folders and Notes
+live in `com/projects.py` and `com/project_objects.py`. Worksheet I/O and connectors live in
+`com/worksheet_io.py`, `com/worksheets.py` and `com/imports.py`. Matrix and Image Page operations
+live in `com/matrix_images.py`. Graph execution, layout verification and dataset lookup are split
+across `com/graphs.py`, `com/graph_layout.py` and `com/graph_data.py`.
+
+`com/analysis.py` extracts worksheet values on the STA. Filtering, numerical analysis, SciPy imports
+and materialized pandas transformations run outside the COM deadline. A failed calculation leaves
+the worker available. FigureSpec keeps the controller lock through shutdown so other tool calls
+cannot change its project halfway through execution.
 
 There are three session modes:
 
@@ -98,7 +105,7 @@ This boundary matters because pywin32 COM proxies are apartment-affine. Cross-th
 produce RPC disconnects, stale proxies, undefined cleanup, and out-of-order mutation. Serializing
 work also makes project-state transitions and readback checkpoints deterministic.
 
-`com/session.py` handles activation, attachment, ownership state, and shutdown behavior.
+`com/runtime.py` handles activation and shutdown. `com/session.py` records ownership.
 `com/discovery.py` inspects registration and executable candidates. `com/errors.py` normalizes
 well-known COM/Windows failures. Support modules isolate worksheet, graph, and project-specific COM
 operations.
@@ -164,9 +171,10 @@ routes cover scatter, line, and column graphs. Capability-gated routes expose er
 contours, polar, ternary, 3D, multi-layer, inset, dual-Y, and multi-panel operations without claiming
 that every Origin version or option combination is verified.
 
-Template discovery is restricted to caller-supplied roots. Applying a template requires its expected
-SHA-256 and checks layer compatibility. Palettes are plugin-owned data with explicit colors and usage
-restrictions.
+Template discovery uses caller-supplied roots. Applying an OTP to an existing graph returns
+`GRAPH_TEMPLATE_UNSUPPORTED_ON_VERSION` before any command can replace its bindings.
+Graph exports use a temporary directory on the target volume. Verified outputs replace a
+destination. Detected demo watermarks produce a separately named diagnostic file.
 
 `origin_view_graph` exports a temporary PNG, decodes it, and returns dimensions, alpha/content bounds,
 nonblank pixels, and optional expected-color metrics. `origin_export_graph` checks the actual output
@@ -236,10 +244,8 @@ state before deciding what to do.
 
 ## Logging And Privacy
 
-Structured logs record task ID, stage, duration, Origin version, project path, object names,
-warnings, and error codes. They do not record worksheet cell values or other experimental datasets.
-Artifact paths can still be sensitive and should be handled according to the user's local data
-policy.
+Controller logs contain the operation name, outcome code and elapsed time. Detailed warnings,
+paths and result data remain in the tool response. Recovery is local to the same MCP process.
 
 ## Source Layout
 

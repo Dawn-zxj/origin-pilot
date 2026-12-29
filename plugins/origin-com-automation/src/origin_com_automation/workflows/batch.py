@@ -27,9 +27,6 @@ class BatchPlan:
     output_root: str
 
 
-_sha256 = sha256_file
-
-
 def build_batch_plan(
     *,
     files: list[str],
@@ -46,19 +43,16 @@ def build_batch_plan(
     if not preserve_order:
         resolved.sort(key=lambda item: str(item).casefold())
     root = Path(output_root).expanduser().resolve()
-    root.mkdir(parents=True, exist_ok=True)
     items: list[BatchItem] = []
-    used: set[Path] = set()
     for index, source in enumerate(resolved, start=1):
         candidate = root / f"{index:04d}-{source.stem}"
-        if candidate in used or candidate.exists():
+        if candidate.exists():
             raise BatchPlanError(f"batch output collision: {candidate}")
-        used.add(candidate)
         items.append(
             BatchItem(
                 index=index,
                 input_path=str(source),
-                input_sha256=_sha256(source),
+                input_sha256=sha256_file(source),
                 output_dir=str(candidate),
             )
         )
@@ -71,20 +65,55 @@ def execute_batch(
     *,
     on_error: str = "stop",
 ) -> dict[str, Any]:
+    def run(index: int) -> dict[str, Any]:
+        item = plan.items[index]
+        if sha256_file(item.input_path) != item.input_sha256:
+            return {
+                "success": False,
+                "error_code": "BATCH_INPUT_CHANGED",
+                "error_message": f"Input changed since planning: {item.input_path}",
+            }
+        Path(item.output_dir).mkdir(parents=True, exist_ok=False)
+        return executor(item)
+
+    summary = execute_serial(len(plan.items), run, on_error=on_error)
+    for record in summary["results"]:
+        record["item"] = plan.items[record["index"]].__dict__
+    return summary
+
+
+def execute_serial(
+    total: int, run: Callable[[int], dict[str, Any]], *, on_error: str
+) -> dict[str, Any]:
+    """Use the same failure and continuation rules for file and FigureSpec batches."""
     if on_error not in {"stop", "continue"}:
         raise BatchPlanError("on_error must be stop or continue")
-    results: list[dict[str, Any]] = []
-    stopped = False
-    for item in plan.items:
-        Path(item.output_dir).mkdir(parents=True, exist_ok=False)
-        result = executor(item)
-        results.append({"item": item.__dict__, "result": result})
-        if not result.get("success", False) and on_error == "stop":
-            stopped = True
-            break
+    results = []
+    failure: dict[str, Any] = {}
+    for index in range(total):
+        try:
+            result = run(index)
+        except Exception as exc:
+            result = {
+                "success": False,
+                "error_code": getattr(exc, "code", "BATCH_ITEM_FAILED"),
+                "error_message": str(exc),
+            }
+        results.append({"index": index, "result": result})
+        if not result.get("success"):
+            if not failure:
+                failure = {
+                    "failed_index": index,
+                    "error_code": result.get("error_code") or "BATCH_ITEM_FAILED",
+                    "error_message": result.get("error_message") or f"Batch item {index} failed",
+                }
+            if on_error == "stop":
+                break
     return {
-        "total": len(plan.items),
+        "success": not failure,
+        "total": total,
         "completed": len(results),
-        "stopped_early": stopped,
+        "stopped_early": len(results) < total,
         "results": results,
+        **failure,
     }

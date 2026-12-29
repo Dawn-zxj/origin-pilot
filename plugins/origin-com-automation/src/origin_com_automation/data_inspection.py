@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import math
 import re
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -16,18 +18,15 @@ class DataInspectionError(ValueError):
 
 
 _INTEGER = re.compile(r"^[+-]?\d+$")
-_FLOAT = re.compile(
-    r"^[+-]?(?:\d+\.\d*|\d*\.\d+|\d+)(?:[eE][+-]?\d+)?$"
-)
-
-
-_sha256 = sha256_file
+_FLOAT = re.compile(r"^[+-]?(?:\d+\.\d*|\d*\.\d+|\d+)(?:[eE][+-]?\d+)?$")
 
 
 def _coerce_text(value: str) -> Any:
     stripped = value.strip()
     if stripped == "":
         return None
+    if re.fullmatch(r"[+-]?0[0-9]+", stripped):
+        return value  # preserve sample identifiers such as 0012
     if _INTEGER.fullmatch(stripped):
         try:
             return int(stripped)
@@ -45,8 +44,8 @@ def _coerce_text(value: str) -> Any:
 def _normalize_cell(value: Any) -> Any:
     if value is None:
         return None
-    if isinstance(value, str):
-        return _coerce_text(value)
+    if isinstance(value, str) and not value:
+        return None
     if isinstance(value, float) and math.isnan(value):
         return None
     return value
@@ -55,8 +54,11 @@ def _normalize_cell(value: Any) -> Any:
 def _read_delimited(path: Path) -> tuple[list[str], list[list[Any]]]:
     delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        if path.suffix.lower() == ".txt":
+            delimiter = "\t" if "\t" in handle.readline() else ","
+            handle.seek(0)
         rows = [
-            [_normalize_cell(value) for value in row]
+            [_coerce_text(value) for value in row]
             for row in csv.reader(handle, delimiter=delimiter)
         ]
     return ["Data"], rows
@@ -92,7 +94,7 @@ def _read_xls(path: Path, sheet_name: str | None) -> tuple[list[str], str, list[
             raise DataInspectionError(f"Excel worksheet does not exist: {selected}")
         sheet = workbook.sheet_by_name(selected)
         rows = [
-            [_normalize_cell(sheet.cell_value(row, column)) for column in range(sheet.ncols)]
+            [_normalize_cell(value) for value in sheet.row_values(row)]
             for row in range(sheet.nrows)
         ]
         return sheets, selected, rows
@@ -105,8 +107,10 @@ def _has_header(rows: list[list[Any]]) -> bool:
         return False
     first = rows[0]
     second = rows[1]
-    return any(isinstance(value, str) and value.strip() for value in first) and any(
-        isinstance(value, (int, float)) and not isinstance(value, bool) for value in second
+    return (
+        all(value is None or isinstance(value, str) for value in first)
+        and any(first)
+        and any(isinstance(value, (int, float)) and not isinstance(value, bool) for value in second)
     )
 
 
@@ -146,19 +150,18 @@ def _profile(label: str, values: list[Any], index: int) -> dict[str, Any]:
     }
 
 
-def inspect_data_source(
-    source_path: str | Path,
-    *,
-    sheet_name: str | None = None,
-    has_header: bool | None = None,
-) -> dict[str, Any]:
-    """Inspect one local tabular source without opening or activating Origin."""
+@dataclass
+class SourceTable:
+    sheets: list[str]
+    sheet: str
+    labels: list[str] | None
+    rows: list[list[Any]]
 
-    path = Path(source_path).expanduser().resolve()
-    if not path.is_file():
-        raise DataInspectionError(f"Data source does not exist: {path}")
+
+def read_source(path: Path, sheet_name: str | None, has_header: bool | None) -> SourceTable:
+    """Use the same sheet, values and header inference in preflight and import."""
     suffix = path.suffix.lower()
-    if suffix in {".csv", ".tsv"}:
+    if suffix in {".csv", ".tsv", ".txt"}:
         sheets, rows = _read_delimited(path)
         selected = "Data"
         if sheet_name not in {None, selected}:
@@ -172,29 +175,38 @@ def inspect_data_source(
 
     rows = _rectangular(rows)
     header = _has_header(rows) if has_header is None else bool(has_header)
+    labels = None
     if header and rows:
-        labels = [
-            str(value).strip() if value not in {None, ""} else f"Column {index + 1}"
-            for index, value in enumerate(rows[0])
-        ]
-        data = rows[1:]
-    else:
-        width = len(rows[0]) if rows else 0
-        labels = [f"Column {index + 1}" for index in range(width)]
-        data = rows
-    data = _rectangular(data)
+        labels = ["" if value is None else str(value) for value in rows.pop(0)]
+    return SourceTable(sheets, selected, labels, rows)
+
+
+def inspect_data_source(
+    source_path: str | Path,
+    *,
+    sheet_name: str | None = None,
+    has_header: bool | None = None,
+) -> dict[str, Any]:
+    """Inspect one local tabular source without opening or activating Origin."""
+
+    path = Path(source_path).expanduser().resolve()
+    if not path.is_file():
+        raise DataInspectionError(f"Data source does not exist: {path}")
+    table = read_source(path, sheet_name, has_header)
+    data = table.rows
+    width = len(data[0]) if data else len(table.labels or [])
+    labels = [label or f"Column {i + 1}" for i, label in enumerate(table.labels or [""] * width)]
     profiles = [
-        _profile(label, [row[index] for row in data], index)
-        for index, label in enumerate(labels)
+        _profile(label, [row[index] for row in data], index) for index, label in enumerate(labels)
     ]
-    duplicates = sorted({label for label in labels if labels.count(label) > 1})
+    duplicates = sorted(label for label, count in Counter(labels).items() if count > 1)
     return {
         "source_path": str(path),
-        "source_sha256": _sha256(path),
-        "file_type": suffix.lstrip("."),
-        "sheets": sheets,
-        "selected_sheet": selected,
-        "has_header": header,
+        "source_sha256": sha256_file(path),
+        "file_type": path.suffix.lower().lstrip("."),
+        "sheets": table.sheets,
+        "selected_sheet": table.sheet,
+        "has_header": table.labels is not None,
         "rows": len(data),
         "columns": len(labels),
         "labels": labels,

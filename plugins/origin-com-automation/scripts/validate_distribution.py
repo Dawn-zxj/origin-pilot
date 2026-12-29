@@ -66,8 +66,11 @@ def validate_plugin(root: Path) -> list[str]:
         for field in ("name", "version", "description", "skills", "mcpServers", "interface"):
             if field not in manifest:
                 errors.append(f"plugin.json is missing {field}")
-        if manifest.get("name") != root.name:
-            errors.append("plugin.json name must match the repository folder")
+        name = manifest.get("name")
+        if not isinstance(name, str) or not SKILL_NAME.fullmatch(name):
+            errors.append("plugin.json name must be a hyphen-case identifier")
+        elif mcp and isinstance(mcp.get("mcpServers"), dict) and name not in mcp["mcpServers"]:
+            errors.append("plugin.json name must match the MCP server identifier")
         version = manifest.get("version")
         if not isinstance(version, str) or SEMVER.fullmatch(version) is None:
             errors.append("plugin.json version must be strict semver")

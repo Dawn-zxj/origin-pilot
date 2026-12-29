@@ -37,10 +37,8 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
-    & $RuntimePython -m pip install --upgrade pip
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $InstallTarget = if ($WithTestDeps) { "$PluginRoot[test]" } else { $PluginRoot }
-    & $RuntimePython -m pip install --upgrade $InstallTarget
+    & $RuntimePython -m pip install --disable-pip-version-check $InstallTarget
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $Metadata = [ordered]@{

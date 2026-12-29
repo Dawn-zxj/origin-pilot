@@ -23,7 +23,7 @@ class OriginRegistration:
 
     @property
     def available(self) -> bool:
-        return Path(self.server_path).expanduser().exists()
+        return Path(self.server_path).expanduser().is_file()
 
 
 def _normalise_server_path(value: str | None) -> str:
@@ -68,10 +68,15 @@ def discover_registrations() -> list[OriginRegistration]:
         return []
 
     registrations: list[OriginRegistration] = []
-    views = (("64", getattr(winreg, "KEY_WOW64_64KEY", 0)), ("32", getattr(winreg, "KEY_WOW64_32KEY", 0)))
+    views = (
+        ("64", getattr(winreg, "KEY_WOW64_64KEY", 0)),
+        ("32", getattr(winreg, "KEY_WOW64_32KEY", 0)),
+    )
     for view_name, view_flag in views:
         for progid in KNOWN_PROGIDS:
-            clsid = _read_registry_value(winreg, winreg.HKEY_CLASSES_ROOT, f"{progid}\\CLSID", view=view_flag)
+            clsid = _read_registry_value(
+                winreg, winreg.HKEY_CLASSES_ROOT, f"{progid}\\CLSID", view=view_flag
+            )
             if not clsid:
                 continue
             server = _read_registry_value(
@@ -106,7 +111,9 @@ def executable_version(path: str) -> str | None:
         return None
 
 
-def compact_registration_summary(registrations: Iterable[OriginRegistration]) -> list[dict[str, object]]:
+def compact_registration_summary(
+    registrations: Iterable[OriginRegistration],
+) -> list[dict[str, object]]:
     return [
         {
             "progid": item.progid,
